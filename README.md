@@ -2,7 +2,7 @@
 
 A LangGraph application that reviews GitHub pull requests, retrieves relevant repository context, and prepares findings for human approval.
 
-**Project status: early Phase 2.** The backend and frontend scaffold, settings validation, PostgreSQL connectivity, application schema migration, and checkpoint initialization are available. Durable execution, GitHub access, and review features remain planned work.
+**Project status: MVP implementation and automated verification are complete.** The worker executes the composed review graph, durable decisions, the dashboard, guarded publication foundations, and reconciliation are implemented. The complete backend suite and fixture-backed browser suite pass locally. Live GitHub publication remains opt-in and requires separate authorization for a designated test PR.
 
 ## What the application does
 
@@ -34,7 +34,7 @@ Private repositories, multi-user authentication, webhooks, MCP, code execution, 
 | Backend | Python 3.12, FastAPI, Pydantic | HTTP API, validation, SSE, approval endpoints |
 | Workflow | LangGraph, langchain-core | State, tool loop, conditional routing, interrupts |
 | Model | Configurable tool-calling chat model | Structured code review and context requests |
-| Initial model adapter | langchain-openai | OpenAI API; model name configured through environment |
+| Initial model adapter | langchain-openai | Groq's OpenAI-compatible API; model configured through environment |
 | Persistence | PostgreSQL, SQLAlchemy, Alembic | Application records, jobs, events, and migrations |
 | Graph persistence | langgraph-checkpoint-postgres | Graph checkpoints, separate from application tables |
 | Integrations | HTTPX, GitHub REST API | Metadata, diffs, file contents, review publication |
@@ -91,12 +91,12 @@ Proposed `.env.example` contract:
 ```dotenv
 DATABASE_URL=postgresql+psycopg://reviewer:reviewer@localhost:5432/pr_reviewer
 CHECKPOINT_DATABASE_URL=postgresql://reviewer:reviewer@localhost:5432/pr_reviewer
-OPENAI_API_KEY=replace-me
+GROQ_API_KEY=replace-me
 LLM_MODEL=replace-with-supported-model-id
 # MODEL_CONTEXT_TOKENS=128000
 GITHUB_TOKEN=
 ENABLE_GITHUB_PUBLISH=false
-FRONTEND_ORIGIN=http://localhost:5173
+FRONTEND_ORIGIN=http://127.0.0.1:5173
 VITE_API_BASE_URL=http://localhost:8000
 MAX_CHANGED_FILES=30
 MAX_DIFF_LINES=3000
@@ -104,14 +104,18 @@ MAX_CONTEXT_FILES=20
 MAX_FILE_BYTES=100000
 MAX_CONTEXT_BYTES=500000
 MAX_CONTEXT_ROUNDS=3
-MAX_TOOL_CALLS=15
+MAX_TOOL_CALLS=100
 MAX_MODEL_CALLS=8
 MAX_INPUT_TOKENS_PER_CALL=24000
 MAX_TOTAL_TOKENS_PER_REVIEW=80000
 REVIEW_TIMEOUT_SECONDS=300
 ```
 
-These are starting product limits, not provider limits or measured capacity. Set `MODEL_CONTEXT_TOKENS` to the documented context capacity of the selected model before review execution; the example is a placeholder, not a detected model limit. Input allowances include prompts, messages, schemas, and code, with a conservative margin for provider overhead. The provider's reported usage can differ, so the workflow must stop if it exceeds the reservation. Database credentials above are local development values only.
+These are starting product limits, not provider limits or measured capacity. Set `MODEL_CONTEXT_TOKENS` to the documented context capacity of the selected model before starting the worker; startup fails if it is absent. The example is a placeholder, not a detected model limit. Input allowances include prompts, messages, schemas, and code, with a conservative margin for provider overhead. The provider's reported usage can differ, so the workflow must stop if it exceeds the reservation. Database credentials above are local development values only.
+
+The default of 100 tool attempts reflects an observed three-file Python review that needed 41 read/tool attempts before its first model call; the previous limit of 15 stopped during retrieval. This is a bounded starting limit, not a guarantee that every review fits. GitHub may impose a lower separate API rate limit, especially without `GITHUB_TOKEN`.
+
+Create a Groq API key in the [Groq console](https://console.groq.com/keys) and set `GROQ_API_KEY` in `.env`. Set `LLM_MODEL` to a Groq model available to your account that supports tool calling, and set `MODEL_CONTEXT_TOKENS` to that model's documented context window. The backend sends review context to Groq through its [OpenAI-compatible API](https://console.groq.com/docs/openai); the OpenAI key is not used. Check the [Groq model list](https://console.groq.com/docs/models) for access and current limits. No live Groq request is made by the normal test suite.
 
 ## Intended run commands
 
@@ -128,7 +132,9 @@ python -m app.worker
 npm --prefix frontend run dev -- --host 127.0.0.1
 ```
 
-Open http://localhost:5173. Backend API documentation will be at http://localhost:8000/docs. Review execution requires the worker; API-only startup can serve history but must show that no worker is available.
+Open http://127.0.0.1:5173. The frontend URL must exactly match `FRONTEND_ORIGIN` in `.env`; `localhost` and `127.0.0.1` count as different origins. Backend API documentation is at http://127.0.0.1:8000/docs. Review execution requires the worker. The dashboard polls worker availability every 15 seconds; its database heartbeat expires 30 seconds after the last update.
+
+The dashboard can submit a public GitHub PR, browse review history, inspect findings and evidence, edit or dismiss findings, save a local decision, retry failed or stale reviews as new linked reviews, request cancellation, and explicitly delete eligible local reviews. It can also generate a read-only candidate GitHub COMMENT payload; the preview is not bound to a publication decision and cannot be posted. Component tests and fixture-backed browser flows exercise local review interactions without external writes.
 
 Bind the local PostgreSQL server to loopback. Use exact-origin CORS and reject unexpected browser origins/hosts on mutation endpoints. This local MVP must not be exposed publicly; remote deployment requires the authentication work listed in the backlog.
 
@@ -146,15 +152,23 @@ npm --prefix frontend run build
 npm --prefix frontend run test:e2e
 ```
 
-Normal tests use fake LLM/GitHub adapters. Database integration tests use the separate `pr_reviewer_test` database configured through explicit test settings. Install Playwright's managed browser once with `npx --prefix frontend playwright install chromium` before running the e2e command. Live integration checks are separate, opt-in, and must not publish comments by default.
+Normal tests use fake LLM/GitHub adapters. Database integration tests use the separate `pr_reviewer_test` database configured through explicit test settings. Use Node 22 for frontend commands: the locked Playwright version hangs during test discovery on the locally tested Node 24. Install Playwright's managed browser once with `npx --prefix frontend playwright install chromium` before running the e2e command. Live integration checks are separate, opt-in, and must not publish comments by default.
 
 PostgreSQL integration tests require an initialized **dedicated test database**, never the development database. Set `TEST_DATABASE_URL` to a `postgresql://` URL whose database name ends in `_test`; initialize that database using `app.cli init-db` with both database URLs explicitly set to that test database. Without `TEST_DATABASE_URL`, the PostgreSQL integration tests are skipped. The Phase 2 graph recovery fixture is a minimal test graph, not the production review workflow.
 
-The event stream emits a `reset` event when a reconnect cursor predates retained history. Clients must reload the review snapshot from `GET /api/reviews/{id}` before applying later events; dashboard reset handling is planned for Phase 5. No automatic event pruning is enabled.
+The event stream emits a `reset` event when a reconnect cursor predates retained history. The dashboard reloads the review snapshot from `GET /api/reviews/{id}` on resets, progress, and reconnection. No automatic event pruning is enabled.
 
 ## Demo flow
 
-Submit a small public Python PR, watch the review stages, inspect the retrieved evidence and coverage limits, edit or dismiss a finding, and approve a final set. With publication disabled, finish by saving the local review. With publication enabled, use an authorized test PR and explicitly confirm the exact preview before GitHub submission.
+For a reproducible, recorded browser demo with no API keys or database, install the frontend dependencies and Playwright Chromium, then run:
+
+```bash
+npm --prefix frontend run demo:fixture
+```
+
+The command uses intercepted fixture responses, blocks other browser requests, and records a WebM video under `frontend/test-results/fixture-demo/`. It demonstrates the interface with simulated data; it does not run a live review or publish to GitHub.
+
+Submit a small public Python PR, watch the review stages, inspect the retrieved evidence and coverage limits, edit or dismiss a finding, and approve a final set. Finish by saving the local review. GitHub submission is not implemented or enabled; a future live publication check will require separate authorization for a designated test PR and explicit confirmation of the exact preview.
 
 ## Official references
 

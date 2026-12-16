@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.events import append_event
@@ -15,6 +16,7 @@ from app.graph.contracts import ReviewOutput
 from app.services.cancellation import CancellationRequested
 from app.services.finding_validation import ValidationReport, validate_candidates
 from app.services.job_leases import JobLease, JobLeaseService
+from app.services.review_feedback import FeedbackReview
 
 
 class DraftConflict(ValueError):
@@ -34,6 +36,7 @@ async def persist_initial_draft(
     lease: JobLease,
     *,
     generation_id: UUID,
+    feedback: FeedbackReview | None = None,
 ) -> DraftResult:
     """Validate and persist in one fenced transaction; replay never replaces edits.
 
@@ -41,7 +44,33 @@ async def persist_initial_draft(
     awaiting approval remain the responsibility of the workflow handler.
     """
     output = ReviewOutput.model_validate_json(output.model_dump_json())
-    digest = hashlib.sha256(output.model_dump_json().encode()).hexdigest()
+    if feedback is not None and feedback.output != output:
+        raise ValueError("feedback output does not match draft")
+    feedback_data: dict[str, object] | None = (
+        None
+        if feedback is None
+        else {
+            "partial": feedback.partial,
+            "stop_reason": feedback.stop_reason,
+            "rejected_attempts": feedback.rejected_attempts,
+            "feedback_rounds": feedback.feedback_rounds,
+        }
+    )
+    if feedback is not None and feedback.budget_kind is not None and feedback_data is not None:
+        feedback_data["budget_kind"] = feedback.budget_kind
+    if feedback is not None and feedback.provider_kind is not None and feedback_data is not None:
+        feedback_data["provider_kind"] = feedback.provider_kind
+    digest_input = (
+        output.model_dump_json()
+        if feedback_data is None
+        else json.dumps(
+            {"output": output.model_dump(mode="json"), "feedback": feedback_data},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    )
+    digest = hashlib.sha256(digest_input.encode()).hexdigest()
     stored: list[DraftResult] = []
 
     async def store(session: AsyncSession, report: ValidationReport) -> None:
@@ -67,7 +96,9 @@ async def persist_initial_draft(
         if review.status != "running" or review.draft_revision != 0:
             raise DraftConflict("review cannot accept an initial draft")
         existing = await session.scalar(
-            select(Finding.id).where(Finding.review_id == review.id).limit(1)
+            select(Finding.id)
+            .where(Finding.review_id == review.id, Finding.draft_revision != 0)
+            .limit(1)
         )
         if existing is not None:
             raise DraftConflict("unexpected findings already exist")
@@ -89,6 +120,11 @@ async def persist_initial_draft(
                 )
             )
         review.draft_revision = revision
+        await session.execute(
+            delete(Finding).where(Finding.review_id == review.id, Finding.draft_revision == 0)
+        )
+        if feedback_data is not None:
+            coverage["validation_feedback"] = feedback_data
         coverage["draft_generation"] = {
             "id": str(generation_id),
             "output_hash": digest,

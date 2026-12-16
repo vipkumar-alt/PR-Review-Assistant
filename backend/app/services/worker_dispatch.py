@@ -13,10 +13,19 @@ from app.services.cancellation import (
     check_cancellation,
     finalize_cancellation,
 )
+from app.services.job_failure import TerminalJobFailure, finalize_failure
 from app.services.job_leases import JobLease, JobLeaseService
 from app.services.lease_runner import run_with_lease
 
 JobHandler = Callable[[JobLease], Awaitable[None]]
+
+
+class RetryReconciliation(Exception):
+    """Request a delayed, lease-fenced retry of a read-only reconciliation."""
+
+    def __init__(self, delay_seconds: int) -> None:
+        self.delay_seconds = delay_seconds
+        super().__init__("reconciliation is unresolved")
 
 
 class _LockAwareLeases(JobLeaseService):
@@ -29,7 +38,11 @@ class _LockAwareLeases(JobLeaseService):
     async def heartbeat(self, lease: JobLease, lease_seconds: int) -> None:
         await self._connection.execute(text("SELECT 1"))
         await self._delegate.heartbeat(lease, lease_seconds)
-        await check_cancellation(self._delegate, lease)
+        # A publication request already in flight cannot be retracted. Let its
+        # bounded handler record a result or unknown state before finalizing the
+        # cancellation. The handler checks cancellation before dispatch.
+        if lease.kind not in {"reconcile", "publish"}:
+            await check_cancellation(self._delegate, lease)
 
 
 async def dispatch_one(
@@ -74,10 +87,18 @@ async def dispatch_one(
                     lease_seconds=lease_seconds,
                     heartbeat_seconds=heartbeat_seconds,
                 )
-                await check_cancellation(leases, lease)
+                if lease.kind != "reconcile":
+                    await check_cancellation(leases, lease)
                 await leases.complete(lease)
+            except RetryReconciliation as retry:
+                await leases.defer_reconciliation(lease, retry.delay_seconds)
             except CancellationRequested:
                 await finalize_cancellation(create_session_factory(engine), lease)
+            except TerminalJobFailure as failure:
+                try:
+                    await finalize_failure(create_session_factory(engine), lease, failure)
+                except CancellationRequested:
+                    await finalize_cancellation(create_session_factory(engine), lease)
             return True
         finally:
             try:

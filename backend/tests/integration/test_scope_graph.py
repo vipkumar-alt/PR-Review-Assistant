@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ from app.services.draft_persistence import DraftConflict, persist_initial_draft
 from app.services.finding_validation import validate_candidates
 from app.services.job_leases import JobLeaseService
 from app.services.read_only_tools import ReadOnlyTools
+from app.services.review_feedback import generate_validated_review
 from app.services.review_generation import generate_review
 
 
@@ -155,9 +157,9 @@ async def test_scope_graph_selects_and_replays_without_extra_blob_reads(settings
         max_context_files=2,
         max_file_bytes=100,
         max_context_bytes=200,
-        max_context_rounds=2,
+        max_context_rounds=3,
         max_tool_calls=50,
-        max_model_calls=2,
+        max_model_calls=5,
         max_input_tokens_per_call=24_000,
         max_total_tokens_per_review=80_000,
         model_context_tokens=32_000,
@@ -253,6 +255,16 @@ async def test_scope_graph_selects_and_replays_without_extra_blob_reads(settings
                 assert result.data["revision"] == head
                 assert result.data["lines"][1]["text"] == "    return 1"
                 assert "return 1" not in repr(result)
+                async with factory() as session:
+                    activity = list(
+                        await session.scalars(
+                            select(ReviewEvent).where(
+                                ReviewEvent.review_id == review_id,
+                                ReviewEvent.type == "tool_read_file",
+                            )
+                        )
+                    )
+                    assert activity and all(event.payload == {} for event in activity)
                 related = await tools.execute(
                     ToolRequest(
                         call_id="related",
@@ -330,6 +342,58 @@ async def test_scope_graph_selects_and_replays_without_extra_blob_reads(settings
                     "location",
                 ]
 
+                class FeedbackModel(ScriptedModelProvider):
+                    calls = 0
+
+                    async def review(self, value):
+                        self.calls += 1
+                        if self.calls == 2:
+                            feedback_items = json.loads(value.messages[1].content)[
+                                "previous_validation_feedback"
+                            ]
+                            assert feedback_items[0]["reason"] == "evidence"
+                        return await super().review(value)
+
+                feedback_model = FeedbackModel(
+                    [
+                        ModelResponse(
+                            output=ReviewOutput(
+                                outcome="findings", findings=(finding, invalid_evidence)
+                            ),
+                            usage=usage,
+                        ),
+                        ModelResponse(
+                            output=ReviewOutput(outcome="findings", findings=(finding,)),
+                            usage=usage,
+                        ),
+                    ]
+                )
+                feedback = await generate_validated_review(
+                    feedback_model,
+                    tools,
+                    BudgetedDispatch(ledger, leases, lease),
+                    leases,
+                    lease,
+                    output_tokens=50,
+                    timeout_seconds=10,
+                )
+                assert feedback.output.findings == (finding,)
+                assert feedback.partial and feedback.stop_reason == "complete"
+                assert feedback.rejected_attempts == 1 and feedback.feedback_rounds == 1
+                # A fresh invocation after interruption restores the validated finding,
+                # even when the next model attempt fails.
+                recovered = await generate_validated_review(
+                    ScriptedModelProvider([]),
+                    tools,
+                    BudgetedDispatch(ledger, leases, lease),
+                    leases,
+                    lease,
+                    output_tokens=50,
+                    timeout_seconds=10,
+                )
+                assert recovered.output.findings == (finding,)
+                assert recovered.partial and recovered.stop_reason == "provider_error"
+
                 async def fail_after_validation(session, validated):
                     current = await session.get(Review, review_id)
                     assert current is not None
@@ -362,6 +426,12 @@ async def test_scope_graph_selects_and_replays_without_extra_blob_reads(settings
                     assert stored.original["title"] == "Example issue"
                     stored.current = {**stored.current, "title": "Edited by user"}
                     stored.disposition = "edited"
+                    provisional = await session.scalar(
+                        select(func.count())
+                        .select_from(Finding)
+                        .where(Finding.review_id == review_id, Finding.draft_revision == 0)
+                    )
+                    assert provisional == 0
                 assert (
                     await persist_initial_draft(
                         draft_output, leases, lease, generation_id=generation_id
@@ -445,8 +515,8 @@ async def test_scope_graph_selects_and_replays_without_extra_blob_reads(settings
         async with factory() as session:
             review = await session.get(Review, review_id)
             assert review is not None and review.usage is not None and review.coverage is not None
-            assert review.usage["budget"]["context_rounds"] == 2
-            assert review.usage["budget"]["model_calls"] == 2
+            assert review.usage["budget"]["context_rounds"] == 3
+            assert review.usage["budget"]["model_calls"] == 5
             assert review.coverage["initial_context"]["partial"] is True
             assert review.coverage["initial_context"]["ranges"][0]["revision"] == head
             assert "return 1" not in str(review.coverage["initial_context"])

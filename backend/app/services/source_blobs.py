@@ -12,7 +12,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
 from app.services.changed_files import ChangedFile
-from app.services.github import GitHubReadClient, GitHubReadError, PullRequestIdentity
+from app.services.github import (
+    GitHubFailureKind,
+    GitHubReadClient,
+    GitHubReadError,
+    PullRequestIdentity,
+)
 from app.services.snapshots import PullRequestSnapshot, RepositorySnapshot
 
 SourceSide = Literal["LEFT", "RIGHT"]
@@ -82,6 +87,7 @@ class SourceResult:
     revision: str
     path: str
     blob: SourceBlob | None = None
+    failure_kind: GitHubFailureKind | None = None
 
 
 def source_target(
@@ -141,8 +147,12 @@ async def load_source_blob(
         raise ValueError("invalid source byte budget")
     repo, revision, path, present = source_target(snapshot, file, side)
 
-    def outcome(status: SourceStatus, blob: SourceBlob | None = None) -> SourceResult:
-        return SourceResult(status, repo, revision, path, blob)
+    def outcome(
+        status: SourceStatus,
+        blob: SourceBlob | None = None,
+        failure_kind: GitHubFailureKind | None = None,
+    ) -> SourceResult:
+        return SourceResult(status, repo, revision, path, blob, failure_kind)
 
     if not present:
         return outcome("not_present")
@@ -222,6 +232,8 @@ async def load_source_blob(
             ),
         )
     except GitHubReadError as exc:
-        return outcome("unavailable" if exc.status_code == 404 else "provider_error")
+        return outcome(
+            "unavailable" if exc.status_code == 404 else "provider_error", failure_kind=exc.kind
+        )
     except (ValidationError, ValueError, UnicodeEncodeError, binascii.Error):
         return outcome("invalid_response")

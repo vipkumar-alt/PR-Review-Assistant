@@ -108,6 +108,7 @@ async def test_pins_fork_rename_and_content(side: str) -> None:
     [
         ("truncated", "incomplete_tree"),
         ("symlink", "unsafe"),
+        ("submodule", "unsafe"),
         ("oversized", "oversized"),
         ("budget", "budget_exhausted"),
         ("binary", "binary"),
@@ -137,8 +138,10 @@ async def test_unavailable_source_is_never_fabricated(case: str, expected: str) 
                     "tree": [
                         {
                             "path": "new.py",
-                            "mode": "120000" if case == "symlink" else "100644",
-                            "type": "blob",
+                            "mode": "120000"
+                            if case == "symlink"
+                            else ("160000" if case == "submodule" else "100644"),
+                            "type": "commit" if case == "submodule" else "blob",
                             "sha": "e" * 40 if case == "sha_mismatch" else blob_sha(data),
                             "size": len(data),
                         }
@@ -166,7 +169,7 @@ async def test_unavailable_source_is_never_fabricated(case: str, expected: str) 
             remaining_context_bytes=1 if case == "budget" else 100,
         )
     assert result.status == expected and result.blob is None
-    if case in {"oversized", "budget", "symlink", "truncated", "sha_mismatch"}:
+    if case in {"oversized", "budget", "symlink", "submodule", "truncated", "sha_mismatch"}:
         assert "blobs" not in kinds
 
 

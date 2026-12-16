@@ -42,7 +42,7 @@ async def request_cancellation(factory: async_sessionmaker[AsyncSession], review
         review.cancellation_requested = True
         await session.execute(
             update(Job)
-            .where(Job.review_id == review_id, Job.status == "queued")
+            .where(Job.review_id == review_id, Job.status == "queued", Job.kind != "reconcile")
             .values(status="cancelled")
         )
         running = await session.scalar(

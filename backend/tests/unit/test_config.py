@@ -10,7 +10,7 @@ def valid_values() -> dict[str, str]:
     return {
         "database_url": "postgresql+psycopg://reviewer:reviewer@127.0.0.1:5432/pr_reviewer",
         "checkpoint_database_url": "postgresql://reviewer:reviewer@127.0.0.1:5432/pr_reviewer",
-        "openai_api_key": "test-key",
+        "groq_api_key": "test-key",
         "llm_model": "fake-model",
         "frontend_origin": "http://localhost:5173",
         "vite_api_base_url": "http://127.0.0.1:8000",
@@ -19,6 +19,13 @@ def valid_values() -> dict[str, str]:
 
 def test_publishing_is_disabled_by_default() -> None:
     assert Settings(**valid_values()).enable_github_publish is False
+
+
+def test_standard_fixture_does_not_read_developer_credentials(settings: Settings) -> None:
+    assert settings.github_token is None
+    assert settings.model_context_tokens is None
+    assert settings.groq_api_key.get_secret_value() == "test-key"
+    assert settings.max_tool_calls == 100
 
 
 def test_publishing_requires_a_github_token() -> None:

@@ -1,0 +1,110 @@
+[
+  {
+    "id": "known-off-by-one",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "correctness",
+    "severity": "high",
+    "finding": "Loop excludes the final item",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "known-none-dereference",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "correctness",
+    "severity": "high",
+    "finding": "Optional value is used without a None check",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "known-sql-parameter",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "security",
+    "severity": "high",
+    "finding": "Database query interpolates untrusted input",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "known-cache-key",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "correctness",
+    "severity": "medium",
+    "finding": "Mutable object is used as a cache key",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "known-deletion-location",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "correctness",
+    "severity": "medium",
+    "finding": "Deleted-side behavior is no longer guarded",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "known-resource-leak",
+    "classification": "known_issue",
+    "language": "python",
+    "category": "maintainability",
+    "severity": "medium",
+    "finding": "Opened resource is not closed on an error path",
+    "expected_outcome": "finding"
+  },
+  {
+    "id": "clean-valid-range",
+    "classification": "clean",
+    "language": "python",
+    "category": "correctness",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "no_findings"
+  },
+  {
+    "id": "clean-safe-parameter",
+    "classification": "clean",
+    "language": "python",
+    "category": "security",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "no_findings"
+  },
+  {
+    "id": "clean-renamed-only",
+    "classification": "clean",
+    "language": "python",
+    "category": "maintainability",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "no_findings"
+  },
+  {
+    "id": "clean-equivalent-refactor",
+    "classification": "clean",
+    "language": "python",
+    "category": "correctness",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "no_findings"
+  },
+  {
+    "id": "clean-unsupported-javascript",
+    "classification": "clean",
+    "language": "javascript",
+    "category": "unsupported",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "unsupported"
+  },
+  {
+    "id": "clean-missing-patch",
+    "classification": "clean",
+    "language": "python",
+    "category": "coverage",
+    "severity": "none",
+    "finding": null,
+    "expected_outcome": "unsupported"
+  }
+]

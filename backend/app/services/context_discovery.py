@@ -12,7 +12,12 @@ from sqlalchemy import select
 
 from app.db.models import Review, SourceCache
 from app.services.cancellation import CancellationRequested, check_cancellation
-from app.services.github import GitHubReadClient, GitHubReadError, PullRequestIdentity
+from app.services.github import (
+    GitHubFailureKind,
+    GitHubReadClient,
+    GitHubReadError,
+    PullRequestIdentity,
+)
 from app.services.job_leases import JobLease, JobLeaseService
 from app.services.snapshots import PullRequestSnapshot, RepositorySnapshot
 from app.services.source_blobs import SourceSide, contains_private_key, is_likely_secret
@@ -78,6 +83,7 @@ class DiscoveryResult:
     ]
     paths: tuple[DiscoveredPath, ...]
     truncated: bool
+    failure_kind: GitHubFailureKind | None = None
 
 
 async def discover_directory(
@@ -109,8 +115,9 @@ async def discover_directory(
         ],
         paths: tuple[DiscoveredPath, ...] = (),
         truncated: bool = False,
+        failure_kind: GitHubFailureKind | None = None,
     ) -> DiscoveryResult:
-        return DiscoveryResult(repo, revision, directory, status, paths, truncated)
+        return DiscoveryResult(repo, revision, directory, status, paths, truncated, failure_kind)
 
     async def fetch(kind: str, sha: str) -> dict[str, object]:
         await check_cancellation(leases, lease)
@@ -182,9 +189,11 @@ async def discover_directory(
                 "available", tuple(paths[:max_entries]), omitted or len(paths) > max_entries
             )
     except GitHubReadError as exc:
-        return result("unavailable" if exc.status_code == 404 else "provider_error")
+        return result(
+            "unavailable" if exc.status_code == 404 else "provider_error", failure_kind=exc.kind
+        )
     except TimeoutError:
-        return result("provider_error")
+        return result("provider_error", failure_kind="transient")
     except (ValidationError, ValueError):
         return result("invalid_response")
 

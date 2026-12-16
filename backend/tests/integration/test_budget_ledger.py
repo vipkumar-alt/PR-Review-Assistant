@@ -14,8 +14,8 @@ from app.db.models import Job, Review
 from app.db.session import create_engine, create_session_factory
 from app.graph.contracts import ReviewOutput
 from app.integrations.fakes import ScriptedModelProvider
+from app.integrations.groq_provider import GroqModelProvider
 from app.integrations.model_provider import ModelRequest, ModelResponse, ModelUsage, ProviderMessage
-from app.integrations.openai_provider import OpenAIModelProvider
 from app.services.budget_dispatch import BudgetedDispatch
 from app.services.budget_ledger import BudgetLedger
 from app.services.budgets import BudgetExceeded, BudgetLimits
@@ -224,7 +224,7 @@ async def test_guarded_dispatch_counts_failures_and_reuses_no_reservation() -> N
         )
         model = ScriptedModelProvider([response])
         with pytest.raises(BudgetExceeded, match="input_tokens"):
-            await dispatch.openai_model(cast(OpenAIModelProvider, model), request)
+            await dispatch.groq_model(cast(GroqModelProvider, model), request)
         assert (
             await dispatch.model(model, request, input_token_allowance=10)
         ).output == response.output

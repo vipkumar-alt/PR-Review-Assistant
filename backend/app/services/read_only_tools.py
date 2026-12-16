@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy import select
 
 from app.config import Settings
+from app.db.events import append_event
 from app.db.models import Review, ReviewFile
 from app.integrations.model_provider import ToolRequest
 from app.services.budget_dispatch import BudgetedDispatch
@@ -55,7 +56,19 @@ class ReadOnlyTools:
 
     async def execute(self, request: ToolRequest) -> ToolResult:
         """Execute one typed proposal; charge dispatch and each underlying GitHub attempt."""
-        return await self._dispatch.tool(lambda: self._execute(request), timeout_seconds=60)
+        result = await self._dispatch.tool(lambda: self._execute(request), timeout_seconds=60)
+        async with self._leases.fenced_transaction(self._lease) as session:
+            review = await session.get(Review, self._lease.review_id)
+            if review is None or review.cancellation_requested:
+                raise CancellationRequested("review cancellation requested")
+            await append_event(
+                session,
+                review_id=review.id,
+                event_type=f"tool_{request.name}",
+                stage="running",
+                payload={},
+            )
+        return result
 
     async def _execute(self, request: ToolRequest) -> ToolResult:
         async with self._leases.fenced_transaction(self._lease) as session:
@@ -157,6 +170,7 @@ class ReadOnlyTools:
                 "repository_id": result.repository.id,
                 "revision": result.revision,
                 "side": request.side,
+                "failure_kind": result.failure_kind,
             }
             if evidence is not None:
                 data.update(
@@ -180,6 +194,7 @@ class ReadOnlyTools:
                 )
             data = {
                 "status": result_tree.status,
+                "failure_kind": result_tree.failure_kind,
                 "repository_id": result_tree.repository.id,
                 "revision": result_tree.revision,
                 "side": request.side,

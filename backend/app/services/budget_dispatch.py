@@ -7,8 +7,8 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 from uuid import uuid4
 
+from app.integrations.groq_provider import GroqModelProvider, estimate_groq_input_allowance
 from app.integrations.model_provider import ModelProvider, ModelRequest, ModelResponse
-from app.integrations.openai_provider import OpenAIModelProvider, estimate_openai_input_allowance
 from app.services.budget_ledger import BudgetLedger
 from app.services.budgets import BudgetExceeded
 from app.services.cancellation import check_cancellation
@@ -56,12 +56,10 @@ class BudgetedDispatch:
         )
         return response
 
-    async def openai_model(
-        self, provider: OpenAIModelProvider, request: ModelRequest
-    ) -> ModelResponse:
-        """Reserve the OpenAI adapter's conservative input estimate before dispatch."""
+    async def groq_model(self, provider: GroqModelProvider, request: ModelRequest) -> ModelResponse:
+        """Reserve the Groq adapter's conservative input estimate before dispatch."""
         return await self.model(
-            provider, request, input_token_allowance=estimate_openai_input_allowance(request)
+            provider, request, input_token_allowance=estimate_groq_input_allowance(request)
         )
 
     async def tool(self, operation: Callable[[], Awaitable[T]], *, timeout_seconds: float) -> T:
@@ -79,6 +77,8 @@ class BudgetedDispatch:
     async def before_github_attempt(self) -> None:
         """Per-attempt guard for GitHubReadClient's optional retry mechanism."""
         await self._ledger.reserve_tool_attempt()
+        await check_cancellation(self._leases, self._lease)
+        await self.remaining_seconds()
 
     async def reserve_initial_context_round(self) -> None:
         await self._ledger.reserve_initial_context_round()

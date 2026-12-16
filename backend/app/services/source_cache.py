@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.db.models import RetrievedRange, Review, SourceCache, SourceOutcome
 from app.services.cancellation import CancellationRequested, check_cancellation
 from app.services.changed_files import ChangedFile
-from app.services.github import GitHubReadClient
+from app.services.github import GitHubFailureKind, GitHubReadClient
 from app.services.job_leases import JobLease, JobLeaseService
 from app.services.snapshots import PullRequestSnapshot, RepositorySnapshot
 from app.services.source_blobs import (
@@ -61,6 +61,7 @@ class EvidenceResult:
     revision: str
     path: str
     evidence: SourceEvidence | None = None
+    failure_kind: GitHubFailureKind | None = None
 
 
 class SourceReader:
@@ -113,7 +114,9 @@ class SourceReader:
             return EvidenceResult("invalid_range", repo, revision, path)
         loaded = await self.load_blob(file, side)
         if loaded.blob is None:
-            return EvidenceResult(loaded.status, repo, revision, path)
+            return EvidenceResult(
+                loaded.status, repo, revision, path, failure_kind=loaded.failure_kind
+            )
         cached = loaded.blob
         lines = cached.text.split("\n") if cached.text else []
         if lines and lines[-1] == "":
@@ -174,9 +177,11 @@ class SourceReader:
             raise ValueError("file is not part of the captured changed-file listing")
         repo, revision, path, present = source_target(self._snapshot, file, side)
 
-        async def outcome(status: SourceStatus) -> SourceResult:
-            await self._record_outcome(repo, revision, path, side, status)
-            return SourceResult(status, repo, revision, path)
+        async def outcome(
+            status: SourceStatus, failure_kind: GitHubFailureKind | None = None
+        ) -> SourceResult:
+            await self._record_outcome(repo, revision, path, side, status, failure_kind)
+            return SourceResult(status, repo, revision, path, failure_kind=failure_kind)
 
         if not present:
             return await outcome("not_present")
@@ -198,9 +203,9 @@ class SourceReader:
                         check_continue=lambda: check_cancellation(self._leases, self._lease),
                     )
             except TimeoutError:
-                return await outcome("provider_error")
+                return await outcome("provider_error", "transient")
             if loaded.blob is None:
-                return await outcome(loaded.status)
+                return await outcome(loaded.status, loaded.failure_kind)
             cached = await self._save_cache(loaded)
             if cached is None:
                 return await outcome("budget_exhausted")
@@ -216,6 +221,7 @@ class SourceReader:
         path: str,
         side: SourceSide,
         status: SourceStatus,
+        failure_kind: GitHubFailureKind | None = None,
     ) -> None:
         """Persist a retryable, review-scoped outcome under the active lease."""
         async with self._leases.fenced_transaction(self._lease) as session:
@@ -246,10 +252,12 @@ class SourceReader:
                         path=path,
                         side=side,
                         status=status,
+                        failure_kind=failure_kind,
                     )
                 )
             else:
                 item.status = status
+                item.failure_kind = failure_kind
 
     async def _read_cache(
         self, repo: RepositorySnapshot, revision: str, path: str

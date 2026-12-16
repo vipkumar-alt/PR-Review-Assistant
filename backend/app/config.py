@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     database_url: str
     checkpoint_database_url: str
-    openai_api_key: SecretStr
+    groq_api_key: SecretStr
     llm_model: str = Field(min_length=1)
     github_token: SecretStr | None = None
     enable_github_publish: bool = False
@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     max_file_bytes: int = Field(default=100_000, ge=1)
     max_context_bytes: int = Field(default=500_000, ge=1)
     max_context_rounds: int = Field(default=3, ge=1)
-    max_tool_calls: int = Field(default=15, ge=1)
+    max_tool_calls: int = Field(default=100, ge=1)
     max_model_calls: int = Field(default=8, ge=1)
     max_input_tokens_per_call: int = Field(default=24_000, ge=1)
     max_total_tokens_per_review: int = Field(default=80_000, ge=1)

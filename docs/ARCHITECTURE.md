@@ -149,7 +149,7 @@ Compile using a PostgreSQL-backed checkpointer. Use a persistent checkpointer in
 
 The human node uses `interrupt()` and resumes through `Command(resume=...)`. On resume, the node begins again, so pre-interrupt logic must be replay-safe. Persist decision records outside that node and validate the decision reference, draft revision, and review identity after resume. No GitHub writes occur before or inside pre-interrupt logic. [Interrupt semantics](https://docs.langchain.com/oss/python/langgraph/interrupts).
 
-Do not rely on a recursion limit alone: explicit counters enforce the three context rounds, fifteen tool calls, eight model calls, and other PRD budgets. Retry only transient reads/model failures, with bounded backoff and cancellation checks. Count retries and provider usage; classify invalid credentials and unsupported configuration as nonretryable.
+Do not rely on a recursion limit alone: explicit counters enforce the three context rounds, 100 tool calls, eight model calls, and other PRD budgets. Retry only transient reads/model failures, with bounded backoff and cancellation checks. Count retries and provider usage; classify invalid credentials and unsupported configuration as nonretryable.
 
 ## 6. Application data model
 
@@ -177,6 +177,8 @@ Store small MVP source caches in PostgreSQL to avoid another storage service. De
 `publication_status`: `not_requested`, `pending`, `publishing`, `published`, `failed`, `unknown`.
 
 Keep these separate: a completed local report is not a published GitHub review. Unknown publication remains visible and blocks another write until reconciliation or explicit operator resolution. A stale draft remains readable but cannot be published. Failed review retries create a fresh review linked to the previous one; worker crash recovery resumes the existing thread.
+
+After automatic reconciliation has stopped, an operator who has independently verified that an uncertain review was not published may attest to that outcome for the exact attempt, payload hash and head SHA. This records `failed` with an `operator_attested_not_published` resolution and an audit event; it is an operator assertion, not proof from GitHub. This action does not initiate or authorize another publication. The UI requires an explicit attestation and links to the pull request for inspection.
 
 ## 7. API contract
 

@@ -21,7 +21,10 @@ from app.services.source_cache import SourceReader
 
 
 @pytest.mark.asyncio
-async def test_fenced_cache_limits_and_cancellation() -> None:
+@pytest.mark.parametrize(
+    ("status_code", "failure_kind"), [(403, "permission"), (429, "rate_limited")]
+)
+async def test_fenced_cache_limits_and_cancellation(status_code, failure_kind) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is required for PostgreSQL integration tests")
@@ -57,7 +60,7 @@ async def test_fenced_cache_limits_and_cancellation() -> None:
         requests.append(kind)
         if fail_once:
             fail_once = False
-            return httpx.Response(403)
+            return httpx.Response(status_code)
         if kind == "commits":
             return httpx.Response(200, json={"sha": object_sha, "tree": {"sha": tree}})
         if kind == "trees":
@@ -113,9 +116,8 @@ async def test_fenced_cache_limits_and_cancellation() -> None:
                 max_context_bytes=100,
                 max_context_files=1,
             )
-            assert (
-                await reader.read(file, "RIGHT", start_line=1, end_line=2)
-            ).status == "provider_error"
+            failed = await reader.read(file, "RIGHT", start_line=1, end_line=2)
+            assert failed.status == "provider_error" and failed.failure_kind == failure_kind
             async with factory() as session:
                 recorded = await session.scalar(
                     select(SourceOutcome).where(
@@ -123,8 +125,16 @@ async def test_fenced_cache_limits_and_cancellation() -> None:
                     )
                 )
                 assert recorded is not None and recorded.status == "provider_error"
+                assert recorded.failure_kind == failure_kind
             result = await reader.read(file, "RIGHT", start_line=1, end_line=2)
             assert result.status == "available" and result.evidence is not None
+            async with factory() as session:
+                recorded = await session.scalar(
+                    select(SourceOutcome).where(
+                        SourceOutcome.review_id == review_id, SourceOutcome.path == file.filename
+                    )
+                )
+                assert recorded is not None and recorded.failure_kind is None
             assert [(line.number, line.text) for line in result.evidence.lines] == [
                 (1, "one"),
                 (2, "two"),

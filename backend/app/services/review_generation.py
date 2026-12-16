@@ -7,13 +7,13 @@ from typing import Any
 
 from app.db.models import Review
 from app.graph.contracts import ReviewOutput
+from app.integrations.groq_provider import estimate_groq_input_allowance
 from app.integrations.model_provider import (
     ModelProvider,
     ModelRequest,
     ProviderMessage,
     ToolRequest,
 )
-from app.integrations.openai_provider import estimate_openai_input_allowance
 from app.services.budget_dispatch import BudgetedDispatch
 from app.services.cancellation import CancellationRequested
 from app.services.job_leases import JobLease, JobLeaseService
@@ -32,6 +32,10 @@ class ReviewGenerationError(RuntimeError):
     """Review context is unavailable, inconsistent, or exceeds supported bounds."""
 
 
+class NoReviewableContext(ReviewGenerationError):
+    """No captured changed lines can be sent for review."""
+
+
 async def generate_review(
     provider: ModelProvider,
     tools: ReadOnlyTools,
@@ -39,8 +43,9 @@ async def generate_review(
     leases: JobLeaseService,
     lease: JobLease,
     *,
-    output_tokens: int = 2048,
+    output_tokens: int = 8192,
     timeout_seconds: int = 60,
+    validation_feedback: tuple[dict[str, Any], ...] = (),
 ) -> ReviewOutput:
     """Generate candidates without persisting model messages or executing repository code.
 
@@ -58,9 +63,9 @@ async def generate_review(
         if type(partial) is not bool or len(references) > 50:
             raise ReviewGenerationError("initial review context is invalid")
     if not references:
-        raise ReviewGenerationError("no eligible changed-line context is available")
+        raise NoReviewableContext("no eligible changed-line context is available")
     evidence: list[dict[str, Any]] = []
-    for index, ref in enumerate(references):
+    for index, ref in enumerate(references[:20]):
         try:
             if not isinstance(ref, dict):
                 raise ValueError
@@ -80,11 +85,26 @@ async def generate_review(
                 for key in ("repository_id", "revision", "path", "content_sha256", "blob_sha")
             ):
                 raise ValueError
-            evidence.append(result.data)
+            bounded = dict(result.data)
+            lines = bounded.get("lines")
+            if isinstance(lines, list):
+                bounded["lines"] = [
+                    {
+                        "number": line["number"],
+                        "text": str(line.get("text", ""))[:500],
+                    }
+                    for line in lines[:120]
+                    if isinstance(line, dict) and type(line.get("number")) is int
+                ]
+            evidence.append(bounded)
         except (KeyError, TypeError, ValueError):
             raise ReviewGenerationError("initial review evidence is inconsistent") from None
     initial_text = json.dumps(
-        {"partial_coverage": partial, "captured_context": evidence},
+        {
+            "partial_coverage": partial,
+            "captured_context": evidence,
+            "previous_validation_feedback": validation_feedback,
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     )
@@ -103,7 +123,7 @@ async def generate_review(
         response = await dispatch.model(
             provider,
             request_model,
-            input_token_allowance=estimate_openai_input_allowance(request_model),
+            input_token_allowance=estimate_groq_input_allowance(request_model),
         )
         if response.output is not None:
             return response.output

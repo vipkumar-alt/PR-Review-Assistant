@@ -19,6 +19,39 @@ from app.services.github import (
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("account_id", [None, True, 0, -1, "42"])
+async def test_authenticated_user_requires_valid_numeric_id(account_id) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"id": account_id}))
+    ) as client:
+        with pytest.raises(GitHubReadError):
+            await GitHubReadClient(client, token=SecretStr("fake")).get_authenticated_user_id()
+
+
+@pytest.mark.asyncio
+async def test_authenticated_user_uses_allowlisted_get_and_guard() -> None:
+    calls = []
+
+    async def fake(request):
+        calls.append((request.method, str(request.url)))
+        return httpx.Response(200, json={"id": 42})
+
+    guarded = []
+
+    async def guard():
+        guarded.append(True)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+        assert (
+            await GitHubReadClient(
+                client, token=SecretStr("fake"), before_attempt=guard
+            ).get_authenticated_user_id()
+            == 42
+        )
+    assert calls == [("GET", "https://api.github.com/user")] and guarded == [True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "headers", "kind"),
     [

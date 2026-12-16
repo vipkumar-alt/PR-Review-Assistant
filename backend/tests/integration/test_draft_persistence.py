@@ -13,11 +13,15 @@ from app.graph.contracts import ReviewOutput
 from app.services.draft_persistence import DraftConflict, persist_initial_draft
 from app.services.job_leases import JobLeaseService
 from app.services.review_acquisition import persist_review_inputs
+from app.services.review_feedback import FeedbackReview
 from app.services.snapshots import PullRequestSnapshot, RepositorySnapshot
 
 
 @pytest.mark.asyncio
-async def test_no_findings_draft_is_persisted_without_decision_or_publication() -> None:
+@pytest.mark.parametrize("with_feedback", [False, True])
+async def test_no_findings_draft_is_persisted_without_decision_or_publication(
+    with_feedback,
+) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is required for PostgreSQL integration tests")
@@ -52,9 +56,14 @@ async def test_no_findings_draft_is_persisted_without_decision_or_publication() 
         assert lease is not None and lease.review_id == review_id
         await persist_review_inputs(leases, lease, snapshot, ())
         result = ReviewOutput(outcome="no_findings", findings=())
+        feedback = FeedbackReview(result, True, "budget_exhausted", 2, 1) if with_feedback else None
         generation = uuid4()
-        first = await persist_initial_draft(result, leases, lease, generation_id=generation)
-        second = await persist_initial_draft(result, leases, lease, generation_id=generation)
+        first = await persist_initial_draft(
+            result, leases, lease, generation_id=generation, feedback=feedback
+        )
+        second = await persist_initial_draft(
+            result, leases, lease, generation_id=generation, feedback=feedback
+        )
         assert first == second and (first.revision, first.accepted_count, first.rejected_count) == (
             1,
             0,
@@ -62,9 +71,25 @@ async def test_no_findings_draft_is_persisted_without_decision_or_publication() 
         )
         with pytest.raises(DraftConflict):
             await persist_initial_draft(result, leases, lease, generation_id=uuid4())
+        if feedback is not None:
+            with pytest.raises(DraftConflict):
+                await persist_initial_draft(
+                    result,
+                    leases,
+                    lease,
+                    generation_id=generation,
+                    feedback=FeedbackReview(result, True, "provider_error", 2, 1),
+                )
         async with factory() as session:
             review = await session.get(Review, review_id)
             assert review is not None and review.status == "running" and review.draft_revision == 1
+            if feedback is not None:
+                assert review.coverage["validation_feedback"] == {
+                    "partial": True,
+                    "stop_reason": "budget_exhausted",
+                    "rejected_attempts": 2,
+                    "feedback_rounds": 1,
+                }
             for model in (Finding, Decision, PublicationAttempt):
                 assert (
                     await session.scalar(

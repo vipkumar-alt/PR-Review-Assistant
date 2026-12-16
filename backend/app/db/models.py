@@ -28,6 +28,13 @@ class Base(DeclarativeBase):
     """Application metadata used by migrations."""
 
 
+class WorkerHeartbeat(Base):
+    __tablename__ = "worker_heartbeats"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Review(Base):
     __tablename__ = "reviews"
     __table_args__ = (
@@ -175,6 +182,7 @@ class SourceOutcome(Base):
     path: Mapped[str] = mapped_column(Text, nullable=False)
     side: Mapped[str] = mapped_column(String(5), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    failure_kind: Mapped[str | None] = mapped_column(String(32))
 
 
 class Finding(Base):
@@ -266,4 +274,5 @@ class PublicationAttempt(Base):
     github_review_id: Mapped[str | None] = mapped_column(String(64))
     github_url: Mapped[str | None] = mapped_column(Text)
     request_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    github_author_id: Mapped[int | None] = mapped_column(BigInteger)
     error: Mapped[str | None] = mapped_column(Text)

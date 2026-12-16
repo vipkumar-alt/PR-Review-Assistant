@@ -32,7 +32,7 @@ def build_acquisition_graph(
     leases: JobLeaseService,
     lease: JobLease,
     dispatch: BudgetedDispatch,
-    checkpointer: BaseCheckpointSaver,
+    checkpointer: BaseCheckpointSaver | None,
     include_scope: bool = False,
     include_context: bool = False,
 ) -> object:
@@ -101,7 +101,7 @@ def build_retrieval_graph(
     leases: JobLeaseService,
     lease: JobLease,
     dispatch: BudgetedDispatch,
-    checkpointer: BaseCheckpointSaver,
+    checkpointer: BaseCheckpointSaver | None,
 ) -> object:
     """Build the complete snapshot, scope, and initial-context subgraph.
 

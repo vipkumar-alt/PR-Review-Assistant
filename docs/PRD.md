@@ -102,12 +102,14 @@ Limits are configurable starting values, shared with README and architecture:
 | Single fetched file | 100,000 bytes |
 | Total fetched context | 500,000 bytes |
 | Context acquisition rounds | 3 |
-| Tool calls / model calls | 15 / 8 |
+| Tool calls / model calls | 100 / 8 |
 | Input per model call | 24,000 tokens, subject to model capacity |
 | Total input + output per review | 80,000 tokens |
 | Active review time | 300 seconds; excludes human pause |
 
 Count retries against resource budgets. Enforce limits before dispatch whenever possible, cap output tokens, and stop gracefully when the remaining budget is insufficient. Larger model windows do not increase product budgets automatically.
+
+The tool-call starting limit was raised from 15 after a three-file Python review exhausted it during source retrieval and needed 41 read/tool attempts before reaching the model. This single observation is not a comprehensive capacity benchmark; GitHub's separate rate limits still apply.
 
 Initial quality goals, to measure rather than claim:
 

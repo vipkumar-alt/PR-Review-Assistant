@@ -193,7 +193,7 @@ class JobLeaseService:
             )
             if review is None:
                 raise LeaseLostError("review no longer exists")
-            if review.cancellation_requested:
+            if review.cancellation_requested and lease.kind != "reconcile":
                 raise CancellationRequested("review cancellation requested")
             job_id = await session.scalar(
                 update(Job)
@@ -206,6 +206,48 @@ class JobLeaseService:
                     Job.lease_expires_at > func.clock_timestamp(),
                 )
                 .values(status="completed", lease_owner=None, lease_expires_at=None)
+                .returning(Job.id)
+            )
+            if job_id is None:
+                raise LeaseLostError("job lease has expired or changed owner")
+            if lease.kind == "reconcile" and review.publication_status == "unknown":
+                from app.db.events import append_event
+
+                await append_event(
+                    session,
+                    review_id=review.id,
+                    event_type="publication_reconciliation_finished",
+                    stage="unknown",
+                    payload={},
+                )
+
+    async def defer_reconciliation(self, lease: JobLease, delay_seconds: int) -> None:
+        """Requeue a read-only reconciliation under the current fencing token."""
+        if lease.kind != "reconcile" or delay_seconds <= 0:
+            raise ValueError("invalid reconciliation retry")
+        async with self._sessions.begin() as session:
+            review = await session.scalar(
+                select(Review).where(Review.id == lease.review_id).with_for_update()
+            )
+            if review is None or review.deletion_requested:
+                raise LeaseLostError("review no longer exists")
+            job_id = await session.scalar(
+                update(Job)
+                .where(
+                    Job.id == lease.job_id,
+                    Job.review_id == lease.review_id,
+                    Job.kind == "reconcile",
+                    Job.status == "running",
+                    Job.lease_owner == lease.owner,
+                    Job.attempts == lease.attempt,
+                    Job.lease_expires_at > func.clock_timestamp(),
+                )
+                .values(
+                    status="queued",
+                    lease_owner=None,
+                    lease_expires_at=None,
+                    not_before=func.clock_timestamp() + timedelta(seconds=delay_seconds),
+                )
                 .returning(Job.id)
             )
             if job_id is None:

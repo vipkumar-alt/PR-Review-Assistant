@@ -37,9 +37,8 @@ class GraphRecoveryError(RuntimeError):
 class GraphJobHandler:
     """Start or resume a graph under the dispatcher's lease and thread lock.
 
-    Production registration is intentionally deferred until the review graph
-    implements the review_id and decision_id state contract. This handler never
-    publishes to GitHub and never accepts browser-supplied graph state.
+    This handler never publishes to GitHub and never accepts browser-supplied
+    graph state.
     """
 
     def __init__(

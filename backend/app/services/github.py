@@ -113,6 +113,16 @@ class GitHubReadClient:
         )
         return await self._get_json(url)
 
+    async def get_authenticated_user_id(self) -> int:
+        """Read the token's account ID; never accept a model- or browser-supplied author."""
+        if self._token is None or not self._token.get_secret_value().strip():
+            raise GitHubReadError("GitHub token is missing", kind="permission")
+        data = await self._get_json("https://api.github.com/user")
+        value = data.get("id")
+        if type(value) is not int or not 1 <= value <= 2**63 - 1:
+            raise GitHubReadError("GitHub returned invalid account metadata")
+        return value
+
     async def compare_commits(
         self, identity: PullRequestIdentity, base_sha: str, head_sha: str, *, fork_owner: str | None
     ) -> dict[str, Any]:
@@ -149,6 +159,22 @@ class GitHubReadClient:
         )
         if not isinstance(data, list):
             raise GitHubReadError("GitHub returned an unexpected files response")
+        return data, has_next
+
+    async def list_pull_request_reviews(
+        self, identity: PullRequestIdentity, *, page: int, per_page: int
+    ) -> tuple[list[Any], bool]:
+        """Read one reconstructed review page without following returned links."""
+        if isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= 100:
+            raise ValueError("invalid page")
+        if isinstance(per_page, bool) or not isinstance(per_page, int) or not 1 <= per_page <= 100:
+            raise ValueError("invalid page size")
+        url = f"https://api.github.com/repos/{identity.owner}/{identity.repo}/pulls/{identity.number}/reviews"
+        data, has_next = await self._get_json_response(
+            url, params={"page": str(page), "per_page": str(per_page)}
+        )
+        if not isinstance(data, list) or len(data) > per_page:
+            raise GitHubReadError("GitHub returned an unexpected reviews response")
         return data, has_next
 
     async def get_git_object(

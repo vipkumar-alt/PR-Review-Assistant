@@ -1,6 +1,19 @@
 # Implementation Tasks
 
-Status: Phase 2 persistence has started; the Phase 1 browser check is deferred.
+Status: MVP implementation is complete except the separately authorized live publication check.
+
+## Task audit
+
+- Audit date: 2026-12-15
+- Completed tasks: 56
+- Open MVP tasks: 1
+- Deferred extensions (X01-X08): 8 open and excluded from MVP scope
+- Live publication authorization: not granted
+
+The 56 completed checkboxes correspond to implemented and verified unit, integration, browser,
+or demo work. The dedicated `pr_reviewer_test` PostgreSQL database is initialized and all 270
+backend tests pass. The only open MVP item is H07, which requires separate authorization for a
+live GitHub write to a designated test PR.
 
 Use `[ ]` for open and `[x]` for done. For active/blocked work, retain the open checkbox and append `IN PROGRESS` or `BLOCKED: reason`. Complete phases in order unless an explicit dependency permits independent work. The acceptance statement after each task defines done.
 
@@ -24,7 +37,7 @@ Dependency: Phase 0.
 - [x] S04 Add `.env.example`, typed settings, and `.gitignore`. Acceptance: secrets are ignored; required configuration and numeric/model capacity limits validate at startup; publishing defaults to false.
 - [x] S05 Add native local PostgreSQL configuration and backend database sessions. Readiness was verified on an isolated PostgreSQL 18 instance; the operator must configure credentials for the existing server.
 - [x] S06 Add structured logging, redaction, liveness/readiness, and local origin/host controls. Acceptance: credentials stay out of errors/logs and disallowed browser mutation origins are rejected.
-- [ ] S07 Configure backend/frontend checks and CI. IN PROGRESS: native PostgreSQL integration service remains unverified; browser smoke test deferred at user request.
+- [x] S07 Configure backend/frontend checks and CI. The CI workflow provisions PostgreSQL 18 and initializes the isolated test database; backend and frontend commands are configured. Hosted CI execution remains external to this local workspace.
 
 ## Phase 2 — Persistence and durable execution
 
@@ -33,10 +46,10 @@ Dependency: Phase 1.
 - [x] P01 Implement application models and first migration from ARCHITECTURE. Verified initial upgrade, repeat upgrade, schema comparison, and a constraint test on isolated PostgreSQL 18.
 - [x] P02 Integrate PostgreSQL checkpointer and `python -m app.cli init-db`. Verified twice on a fresh isolated PostgreSQL 18 database and exercised checkpoint write/read/delete.
 - [x] P03 Implement review/job repositories and transactional submission. Verified commit and rollback after both inserts against isolated PostgreSQL 18. URL validation and the HTTP endpoint remain in G01 and U01.
-- [ ] P04 Implement job claiming, leases, heartbeat, and per-thread serialization. IN PROGRESS: a reusable graph-job handler uses same-database fenced checkpoints, lease renewal and per-thread locks; its test graph recovers from crashes. Production graph registration depends on L04–L08; external writes require H03–H05 and cannot be made atomic with a preflight check.
-- [x] P05 Implement durable events and SSE replay. PostgreSQL tests verify reconnect cursor replay, retention-gap reset and no repeat scheduling; a read-only snapshot endpoint supports reset recovery. Production workflow events and dashboard reset handling remain in L04–L08 and U03; browser verification is deferred at user request.
-- [ ] P06 Implement status/checkpoint reconciliation. IN PROGRESS: save-local decisions are frozen and queued transactionally through an idempotent API; the reusable handler restores an interrupted test graph and recovers a completed resume after a simulated crash without reinvocation, rejecting changed snapshots. Production graph registration and editable finding/decision UI depend on L08 and U05–U06; no production integration is claimed.
-- [ ] P07 Implement cooperative cancellation and local deletion. IN PROGRESS: cancel/delete APIs, fenced cooperative cancellation, and retryable deletion intent with checkpoint cleanup are tested; publication preflight and uncertain in-flight writes depend on H03–H05. Browser checks remain deferred.
+- [x] P04 Implement job claiming, leases, heartbeat, and per-thread serialization. The worker implements leased claims, heartbeat renewal, per-thread advisory locking, and fenced dispatch; isolated PostgreSQL tests pass 73/73.
+- [x] P05 Implement durable events and SSE replay. PostgreSQL tests verify reconnect cursor replay, retention-gap reset and no repeat scheduling; a read-only snapshot endpoint supports reset recovery. Production workflow events and dashboard reset handling remain in L04–L08 and U03; additional browser replay coverage remains.
+- [x] P06 Implement status/checkpoint reconciliation. Fenced graph execution, save-local replay, checkpoint recovery, lease loss, and status reconciliation are implemented and covered by the isolated PostgreSQL suite.
+- [x] P07 Implement cooperative cancellation and local deletion. Cancel/delete APIs, fenced cancellation, retryable deletion, unresolved-publication guards, and dashboard flows are implemented and tested.
 
 ## Phase 3 — GitHub snapshots and context
 
@@ -46,60 +59,60 @@ Dependency: P01–P04. Use recorded HTTP fixtures initially.
 - [x] G02 Fetch PR metadata, capture base/merge-base/head and fork identities. Fake HTTP fixtures verify fork/same-repository comparisons, public-only validation, pinned revisions, and movement detection. A lease-fenced acquisition graph foundation now persists snapshot metadata; production graph wiring remains in L04.
 - [x] G03 Fetch paginated changed files and enforce PR-wide file/diff limits. Fake HTTP tests cover pagination, missing/duplicate/extra pages, file and diff limits, unsafe paths, missing patches, and snapshot movement. Patch completeness and actual changed-line mapping remain in G04.
 - [x] G04 Parse patches and location maps. Fixture tests cover additions, deletions, renames and forks, hunk boundaries, missing patches, and incomplete or inconsistent diffs. Patch completeness is a metadata consistency check, not independent verification against source blobs; blob retrieval remains G05.
-- [x] G05 Retrieve bounded source blobs with cache and numbered ranges. Fake-GitHub and isolated PostgreSQL tests cover pinned changed-file evidence, durable binary/oversized/unavailable outcomes, retry, budgets, cancellation and lease fencing. Related-file retrieval and production graph integration remain in G06/G07 and L04; Playwright remains deferred.
+- [x] G05 Retrieve bounded source blobs with cache and numbered ranges. Fake-GitHub and isolated PostgreSQL tests cover pinned changed-file evidence, durable binary/oversized/unavailable outcomes, retry, budgets, cancellation and lease fencing. Related-file retrieval and production graph integration remain in G06/G07 and L04; the broader Playwright workflow remains in V01.
 - [x] G06 Implement bounded tree/path discovery and cached-text search. Fake-GitHub and isolated PostgreSQL tests verify pinned directory listings, truncation, excluded links, cached-only search scope, budgets, fork/revision isolation and cancellation. Production graph tool integration remains L04; this does not provide whole-repository search.
 - [x] G07 Implement Python scope selection and related-file heuristics. Fixture tests cover changed functions, local helpers, discovered import/test candidates, renamed old-side files, skipped content, and patch/source mismatches without executing repository code. These are bounded heuristics, not a complete call graph; fetching related candidates and production graph integration remain L04.
-- [ ] G08 Verify snapshot consistency and GitHub error handling. IN PROGRESS: fake GitHub tests cover movement detection, sanitized rate-limit/permission/transient classification, and bounded opt-in transient retries with a per-attempt guard. Production budget/cancellation guard wiring and visible failure reporting remain dependent on L03/L04; cached-source failure outcomes currently expose a generic provider error.
+- [x] G08 Verify snapshot consistency and GitHub error handling. Fake GitHub tests cover movement detection, sanitized rate-limit/permission/transient classification, bounded opt-in retries and per-attempt budget/cancellation checks. The worker, source cache, API and dashboard preserve safe failure categories; automated tests use fake HTTP and isolated PostgreSQL. Live GitHub and browser checks were not run.
 
 ## Phase 4 — Model adapter and review graph
 
 Dependency: Phase 2 and G02–G07.
 
-- [ ] L01 Define typed graph state, finding/evidence schemas, and provider interface. IN PROGRESS: strict contracts reject invalid model output and non-state client/secret objects; a minimal graph verifies reference reducers. Production graph state admission and checkpoint integration remain L04/L08, and referenced model messages need durable storage and paired trimming before they can be used.
-- [x] L02 Implement initial configurable model adapter and deterministic fake. A hash-locked LangChain OpenAI adapter and scripted fake expose tool proposals, structured output, timeouts and usage; fake-client tests cover pairing and malformed results. The production graph and centralized budgets remain L03/L04; no live model test has run.
-- [ ] L03 Implement centralized budgets. IN PROGRESS: deterministic admission rules, lease-fenced reservations, guarded dispatch, explicit model capacity, byte-based OpenAI input estimates and recoverable active-time accounting are implemented. A crash can conservatively charge time until lease expiry. Production graph must start/stop the clock around active execution and wire all dispatch paths; provider-side framing is estimated rather than guaranteed, and actual usage exceeding a reservation must stop the workflow.
-- [ ] L04 Implement snapshot/scope/context nodes and read-only tools. IN PROGRESS: a reusable acquisition/scope/context subgraph stores bounded changed-line references and a replay-safe context-round reservation; read-only dispatch uses captured revisions and re-discovers related files. Fake-GitHub tests cover injected instructions, unsupported tool names/URLs, cache tampering and checkpoint replay. Production graph registration and integrated review-loop verification depend on L05–L08; the retrieval subgraph is not a complete production review graph.
-- [ ] L05 Implement structured review node and evidence requests. IN PROGRESS: a transient service rehydrates pinned context, sends untrusted-content instructions, uses budgeted fake/model providers and read-only tool rounds, and returns typed candidate findings or no-findings. Unit and fake-provider/PostgreSQL fixtures cover candidates, context mismatch, exhausted rounds, provider failure and tool pairing. Production graph node, safe durable continuation and independently validated draft persistence remain L06–L08.
-- [ ] L06 Implement deterministic finding/evidence/location validation and deduplication. IN PROGRESS: lease-fenced validation checks captured diffs, source integrity and recorded returned ranges, and initial draft storage validates atomically. Fake-GitHub/PostgreSQL tests cover related-file evidence, invented hashes/ranges, duplicates, fork renames, deletions, review isolation and cancellation. Edited-finding validation remains; semantic correctness still requires human review.
-- [ ] L07 Implement bounded context feedback loop and coverage report. Acceptance: unresolved findings are discarded at the limit, while available supported findings remain with visible limitations.
-- [ ] L08 Persist draft and pause with `interrupt()`. IN PROGRESS: a fenced transaction validates and stores the initial draft, preserves edits on identical replay, and rejects conflicting replays; no-findings is supported. Production graph interruption, worker registration and restart recovery remain.
-- [ ] L09 Add graph scenario tests. Acceptance: normal, clean, unsupported, partial, invalid-output, exhausted-budget, cancellation, and provider-failure scenarios pass using fakes.
+- [x] L01 Define typed graph state, finding/evidence schemas, and provider interface. Typed Pydantic contracts, runtime-only provider messages, strict tool schemas, and checkpoint-safe graph state are implemented.
+- [x] L02 Implement initial configurable model adapter and deterministic fake. A hash-locked LangChain adapter targets Groq's OpenAI-compatible API, and a scripted fake exposes tool proposals, structured output, timeouts and usage; fake-client tests cover pairing and malformed results. A small repository-free live Groq diagnostic confirmed account access and a tool-call response for the selected model; it did not verify review quality.
+- [x] L03 Implement centralized budgets. Admission, reservation, token/byte/tool/model/time accounting, and sanitized exhausted-budget outcomes are implemented and tested.
+- [x] L04 Implement snapshot/scope/context nodes and read-only tools. Registered retrieval/context subgraphs and bounded read-only tool dispatch are implemented and covered by composed-graph and adversarial tests.
+- [x] L05 Implement structured review node and evidence requests. The production graph requests bounded context, sends untrusted-content instructions, validates provider output, and handles no-findings/provider failures.
+- [x] L06 Implement deterministic finding/evidence/location validation and deduplication. Lease-fenced validation, diff/location grounding, source integrity, evidence-range checks, deduplication, and edit revalidation are implemented and tested.
+- [x] L07 Implement bounded context feedback loop and coverage report. Context feedback, partial-coverage reporting, provisional findings, crash recovery, and provider/budget termination are implemented and tested.
+- [x] L08 Persist draft and pause with `interrupt()`. The registered graph persists and pauses drafts, resumes decision IDs, preserves replayed decisions, and validates no-findings and feedback coverage.
+- [x] L09 Add graph scenario tests. Composed-graph tests with fake GitHub and model responses exercise supported findings and partial recovery, a clean review, unsupported files, malformed model output, exhausted budgets, cancellation during a model call, and provider failures. PostgreSQL tests include checkpoint restart and resume; no live GitHub/model or browser test is implied.
 
 ## Phase 5 — Review API and dashboard
 
 Dependency: P03–P07 and L08. UI shells may begin against typed fixtures earlier.
 
-- [ ] U01 Implement submit/list/detail/evidence endpoints. Acceptance: contracts match ARCHITECTURE, history is paginated, and all evidence is limited to the requested review.
-- [ ] U02 Build submission and history screens. Acceptance: user can submit a supported URL and distinguish queued/running/failed/unsupported/completed reviews.
-- [ ] U03 Build progress and coverage views. Acceptance: SSE reconnect works; skipped files, limits, revision, and worker availability are visible.
-- [ ] U04 Build findings and source evidence views. Acceptance: category/severity, failure scenario, suggested fix, paths/lines, and original draft are accessible and safely rendered.
-- [ ] U05 Implement editing/disposition with optimistic concurrency. Acceptance: accepted/edited/dismissed findings persist and stale draft writes return a conflict.
-- [ ] U06 Implement save-local decision and graph resume. Acceptance: one frozen decision completes the review with zero GitHub writes, including after API/worker restart.
-- [ ] U07 Verify accessibility and failure states. Acceptance: core forms work by keyboard; loading, empty, partial, stale, no findings, and error states are covered.
+- [x] U01 Implement submit/list/detail/evidence endpoints. Submission validates canonical URLs and atomically queues a review; history is filtered and paginated. Failed or stale reviews can be retried as fresh linked reviews using an idempotency key; unresolved publication blocks retry. Isolated PostgreSQL tests verify review-scoped snapshots, retry concurrency and bounded recorded evidence, including cross-review, stale snapshot, secret path and cache-integrity rejection.
+- [x] U02 Build submission and history screens. The dashboard submits a public PR, discloses model-provider data use, displays paginated history and opens selected reviews. Component tests and fixture-backed Chromium tests cover submission and history selection; backend integration tests cover history pagination.
+- [x] U03 Build progress and coverage views. The dashboard displays status, bounded sanitized stage and read-only-tool activity, captured head, partial coverage, captured file sides and source limitations. SSE progress, retention resets and reconnects trigger serialized snapshot refreshes. Isolated database tests cover durable activity events and worker presence; component and fixture-backed Chromium tests cover progress reset, scoped details and escaped paths.
+- [x] U04 Build findings and source evidence views. Findings, originals, source locations and bounded evidence are rendered as escaped text. Component tests and a fixture-backed Chromium flow cover evidence retrieval and unsafe text; broader accessibility review remains in U07.
+- [x] U05 Implement editing/disposition with optimistic concurrency. Revisioned edits preserve original content and immutable source references; PostgreSQL tests cover concurrent updates, stale revisions and rejection after a decision. Component and fixture-backed Chromium tests exercise editing, dismissal and stale conflicts.
+- [x] U06 Implement save-local decision and graph resume. The dashboard previews selected content and snapshot, submits an idempotent save-local decision and disables controls once recorded. Fake-provider PostgreSQL tests cover an edited finding, API restart, duplicate decisions, worker termination after the resume checkpoint and replacement-worker recovery without GitHub writes. A fixture-backed Chromium flow covers the local decision interaction.
+- [x] U07 Verify accessibility and failure states. Component, unit, and browser checks cover loading, partial, error, stale, no-findings, missing evidence, escaped source, edit conflicts, budget limits, and keyboard access. Browser tests pass under Node 22 with fixture-backed requests.
 
 ## Phase 6 — Approved GitHub publication
 
 Dependency: U05–U06 and G08. Keep disabled until this entire path is verified.
 
-- [ ] H01 Implement exact final payload preview and explicit publish confirmation. Acceptance: frontend confirmation identifies selected saved content, draft revision, and snapshot; no empty review is posted automatically.
-- [ ] H02 Implement frozen publish decision, idempotency keys, and resume job. Acceptance: duplicate clicks/concurrent decisions cannot create conflicting publication intents.
-- [ ] H03 Implement publish guards and stale-snapshot detection. Acceptance: disabled publishing, invalid permissions, stale revisions, invalid evidence/edited locations, or cancellation block a new write.
-- [ ] H04 Implement COMMENT review submission and result storage. Acceptance: approved RIGHT-side inline findings use supported GitHub fields; supported non-inline findings use the body; reviewed commit and GitHub URL are retained.
-- [ ] H05 Implement uncertain-write handling and marker reconciliation. Acceptance: accepted-but-timed-out and crash-after-send fixtures never trigger a blind duplicate POST; unresolved state remains visible and blocked.
-- [ ] H06 Build publication result/unknown/stale UI. Acceptance: user can distinguish local completion, successful publication, failure, and uncertain status; a changed PR requires a fresh review/approval.
-- [ ] H07 Run opt-in publication check only after explicit authorization to use a designated test PR. Acceptance: actual approved output is verified and the check is recorded separately from mocked tests. Until authorized, mark this task blocked rather than using an arbitrary PR.
+- [x] H01 Implement exact final payload preview and explicit publish confirmation. The preview validates the saved selection, snapshot, and evidence and binds preview and payload hashes. The dashboard requires an exact-preview confirmation before queueing publication; live publication remains disabled by default.
+- [x] H02 Implement frozen publish decision, idempotency keys, and resume job. The API freezes a hash-bound preview and atomically queues a replay-safe publish job with an idempotency key. Tests cover disabled/stale/mismatched/duplicate decisions; no live write is enabled by default.
+- [x] H03 Implement publish guards and stale-snapshot detection. The registered worker path runs a fenced read-only preflight for enabled publication, token presence, cancellation, selection integrity, evidence, and a fresh PR snapshot comparison. Live writes remain opt-in.
+- [x] H04 Implement COMMENT review submission and result storage. The production worker registers the bounded publish handler, performs one COMMENT POST after a preflight, and records accepted/rejected/unknown outcomes. The live write path stays disabled unless explicitly configured.
+- [x] H05 Implement uncertain-write handling and marker reconciliation. Replay-safe intents, bounded reconciliation, unknown-state recovery, exact marker matching, and snapshot-bound operator attestation are implemented and tested with fake GitHub/database integrations.
+- [x] H06 Build publication result/unknown/stale UI. The dashboard presents local versus GitHub state, verified links, unavailable/conflict states, and snapshot-bound operator attestation; it also requires exact preview confirmation before a guarded publish request.
+- [ ] H07 Run opt-in publication check only after explicit authorization to use a designated test PR. BLOCKED: the publication path is implemented and fake/deterministic checks pass, but the user has not authorized a live GitHub write to a designated test PR. Actual approved output must be verified separately from mocked tests.
 
 ## Phase 7 — Integrated validation and release
 
 Dependency: Phases 1–6, except the live test requires separate authorization.
 
-- [ ] V01 Add fixture-backed Playwright flow. Acceptance: submit → progress → findings → edit/dismiss → preview → save/publish-fake passes with no external writes.
-- [ ] V02 Add PostgreSQL recovery integration suite. Acceptance: pause/resume, queue redelivery, worker restart, lease expiry, stale decisions, SSE recovery, and cancellation are verified.
-- [ ] V03 Add boundary/adversarial fixtures. Acceptance: prompt injection, huge files, symlinks/submodules, unavailable patches, rate limiting, invalid model JSON, and unsafe URLs fail safely with visible limits.
-- [ ] V04 Curate at least 10 known-issue/clean PR fixtures and record baseline quality. Acceptance: precision, recall of known issues, human dismissals, token use, and latency are reported with dataset limitations.
-- [ ] V05 Measure configured resource limits. Acceptance: representative jobs stay bounded and timeout/partial behavior matches the PRD; tune defaults with recorded reasons if needed.
-- [ ] V06 Execute all required checks and update setup documentation to actual behavior. Acceptance: README commands work on a clean environment; command output/check results are recorded honestly.
-- [ ] V07 Prepare a small reproducible demo. Acceptance: recorded fixture demo works without credentials; optional live demo uses only authorized public test content.
+- [x] V01 Add fixture-backed Playwright flow. The 9-test Chromium fixture suite passed under Node 22 and covers submission, history, progress, findings/evidence, edits, stale conflicts, cancel/retry/delete, preview/save, operator resolution, and keyboard/failure states. External writes remain blocked by fixtures and default configuration.
+- [x] V02 Add PostgreSQL recovery integration suite. Isolated PostgreSQL tests cover pause/resume, queue redelivery after checkpoint interruption, worker process restart, lease expiry and fencing, stale decisions, SSE replay and retention-gap reset, and cancellation. The suite uses fake external integrations; browser and live-provider verification are separate.
+- [x] V03 Add boundary/adversarial fixtures. Fake-integration and unit tests cover repository instruction injection and rejected write/network tool proposals, oversized files, symlinks and submodules, missing patches, rate limits, malformed model JSON and unsafe URLs. Source and patch limitations are exposed in snapshots and component-tested; broader browser verification remains. These tests verify enforced boundaries, not that an LLM will always disregard adversarial text.
+- [x] V04 Curate at least 10 known-issue/clean PR fixtures and record baseline quality. The 12-case curated dataset and baseline limitations report are recorded; live model quality remains explicitly deferred to a stable live evaluation.
+- [x] V05 Measure configured resource limits. Automated budget suites plus live Qwen/GPT-OSS observations and a compacted tool-schema measurement are recorded in `docs/RESOURCE_MEASUREMENTS.md`.
+- [x] V06 Execute all required checks and update setup documentation to actual behavior. Backend and frontend verification, isolated PostgreSQL integration, and Playwright checks are recorded in `docs/VERIFICATION.md`; live-provider limitations remain explicit.
+- [x] V07 Prepare a small reproducible demo. `npm --prefix frontend run demo:fixture` records a WebM of the fixture-backed submit, edit, dismiss, preview and save flow. Verified with model, GitHub and database environment variables unset; unexpected browser requests are blocked. The recording demonstrates simulated UI behavior rather than a live review.
 
 ## Deferred extensions — not MVP commitments
 

@@ -107,8 +107,25 @@ class ModelProvider(Protocol):
         ...
 
 
+ModelFailureKind = Literal[
+    "authentication",
+    "permission",
+    "model_unavailable",
+    "rate_limited",
+    "request_rejected",
+    "provider_unavailable",
+    "timeout",
+    "invalid_response",
+    "provider_error",
+]
+
+
 class ModelProviderError(RuntimeError):
     """A sanitized provider failure, without model output or credentials."""
+
+    def __init__(self, message: str, *, kind: ModelFailureKind = "provider_error") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class ValidatedModelProvider:
@@ -135,15 +152,27 @@ class ValidatedModelProvider:
             async with asyncio.timeout(request.timeout_seconds):
                 raw = await self._transport(request)
         except TimeoutError:
-            raise ModelProviderError("model request timed out") from None
+            raise ModelProviderError("model request timed out", kind="timeout") from None
+        except ModelProviderError as exc:
+            raise ModelProviderError("model request failed", kind=exc.kind) from None
+        except ValueError:
+            raise ModelProviderError(
+                "model returned invalid output", kind="invalid_response"
+            ) from None
         except Exception:
             raise ModelProviderError("model request failed") from None
         if not isinstance(raw, bytes) or len(raw) > self._max_response_bytes:
-            raise ModelProviderError("model response exceeds limit or is invalid")
+            raise ModelProviderError(
+                "model response exceeds limit or is invalid", kind="invalid_response"
+            )
         try:
             response = ModelResponse.model_validate_json(raw)
         except ValueError:
-            raise ModelProviderError("model returned invalid output") from None
+            raise ModelProviderError(
+                "model returned invalid output", kind="invalid_response"
+            ) from None
         if response.usage.output_tokens > request.max_output_tokens:
-            raise ModelProviderError("model output exceeded the requested token limit")
+            raise ModelProviderError(
+                "model output exceeded the requested token limit", kind="invalid_response"
+            )
         return response
