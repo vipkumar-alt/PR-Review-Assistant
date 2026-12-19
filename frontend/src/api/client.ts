@@ -29,11 +29,21 @@ export interface FileCoverage { path: string; side: string; skip_reason: string 
 export interface SourceLimitation { path: string; side: string; status: string; repository_id: string; revision: string; failure_kind: string | null }
 export interface HistoryItem { id: string; pr_url: string; status: string; created_at: string }
 export interface ReviewHistory { items: HistoryItem[]; next_offset: number | null }
+export const REVIEW_HISTORY_PAGE_SIZE = 10;
 export interface Location { repository_id: number; revision: string; path: string; side: string; start_line: number; end_line: number }
-export interface FindingContent { title: string; severity: string; category: string; explanation: string;
+export type FindingSeverity = "high" | "medium" | "low";
+export type FindingDisposition = "pending" | "accepted" | "dismissed" | "edited";
+export interface FindingContent { title: string; severity: FindingSeverity; category: string; explanation: string;
   failure_scenario: string; suggested_fix: string; confidence: string; confidence_rationale: string;
   location: Location; evidence: { source: Location; content_sha256: string }[] }
-export interface Finding { stable_id: string; disposition: string; original: FindingContent; current: FindingContent }
+export interface FindingEditChanges {
+  title?: string;
+  explanation?: string;
+  severity?: FindingSeverity;
+  failure_scenario?: string;
+  suggested_fix?: string;
+}
+export interface Finding { stable_id: string; disposition: FindingDisposition; original: FindingContent; current: FindingContent }
 export interface EvidenceRange { id: string; repository_id: string; revision: string; path: string;
   start_line: number; end_line: number; content_sha256: string }
 export interface EvidenceLine { number: number; text: string }
@@ -61,15 +71,24 @@ function location(value: unknown): value is Location {
     typeof value.start_line === "number" && typeof value.end_line === "number";
 }
 
+function findingSeverity(value: unknown): value is FindingSeverity {
+  return value === "high" || value === "medium" || value === "low";
+}
+
+function findingDisposition(value: unknown): value is FindingDisposition {
+  return value === "pending" || value === "accepted" || value === "dismissed" || value === "edited";
+}
+
 function findingContent(value: unknown): value is FindingContent {
-  return object(value) && ["title", "severity", "category", "explanation", "failure_scenario",
-    "suggested_fix", "confidence", "confidence_rationale"].every((key) => typeof value[key] === "string") &&
+  return object(value) && findingSeverity(value.severity) &&
+    ["title", "category", "explanation", "failure_scenario", "suggested_fix", "confidence",
+      "confidence_rationale"].every((key) => typeof value[key] === "string") &&
     location(value.location) && Array.isArray(value.evidence) && value.evidence.every((item: unknown) =>
       object(item) && location(item.source) && typeof item.content_sha256 === "string");
 }
 
 function finding(value: unknown): value is Finding {
-  return object(value) && typeof value.stable_id === "string" && typeof value.disposition === "string" &&
+  return object(value) && typeof value.stable_id === "string" && findingDisposition(value.disposition) &&
     findingContent(value.original) && findingContent(value.current);
 }
 
@@ -99,7 +118,7 @@ export async function submitReview(prUrl: string, signal: AbortSignal): Promise<
 }
 
 export async function getHistory(offset: number, signal: AbortSignal): Promise<ReviewHistory> {
-  const response = await fetch(`${apiBaseUrl}/api/reviews?limit=20&offset=${offset}`, { signal });
+  const response = await fetch(`${apiBaseUrl}/api/reviews?limit=${REVIEW_HISTORY_PAGE_SIZE}&offset=${offset}`, { signal });
   if (!response.ok) throw new Error("Could not load review history.");
   const value: unknown = await response.json();
   if (!object(value) || !Array.isArray(value.items) || !(value.next_offset === null ||
@@ -194,7 +213,7 @@ export async function getEvidence(reviewId: string, id: string, signal: AbortSig
 }
 
 export async function updateFinding(reviewId: string, findingId: string, revision: number,
-  disposition: string, changes: Record<string, string>, signal: AbortSignal): Promise<void> {
+  disposition: FindingDisposition, changes: FindingEditChanges, signal: AbortSignal): Promise<void> {
   const response = await fetch(`${apiBaseUrl}/api/reviews/${encodeURIComponent(reviewId)}/findings/${encodeURIComponent(findingId)}`,
     { method: "PATCH", headers: { "Content-Type": "application/json" }, signal,
       body: JSON.stringify({ draft_revision: revision, disposition, changes }) });

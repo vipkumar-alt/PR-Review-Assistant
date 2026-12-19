@@ -12,7 +12,7 @@ vi.mock("./api/client", () => ({
   updateFinding: vi.fn(),
 }));
 const location = { repository_id: 1, revision: "a".repeat(40), path: "a.py", side: "RIGHT", start_line: 1, end_line: 1 };
-const content = { title: "Bug", severity: "high", category: "correctness", explanation: "Details",
+const content = { title: "Bug", severity: "high" as const, category: "correctness", explanation: "Details",
   failure_scenario: "Failure", suggested_fix: "Fix", confidence: "medium", confidence_rationale: "Source",
   location, evidence: [{ source: location, content_sha256: "b".repeat(64) }] };
 const review: ReviewSummary = { id: "review", status: "awaiting_approval", draft_revision: 1,
@@ -26,26 +26,147 @@ const review: ReviewSummary = { id: "review", status: "awaiting_approval", draft
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-it("renders escaped evidence, editing controls and the exact local preview", async () => {
+it("renders escaped evidence, edits all supported fields, and keeps the original draft", async () => {
   vi.mocked(getEvidence).mockResolvedValue([{ number: 1, text: "<script>alert(1)</script>" }]);
   vi.mocked(updateFinding).mockResolvedValue();
   vi.mocked(saveLocal).mockResolvedValue();
   const refresh = vi.fn();
   render(<ReviewFindings review={review} refresh={refresh} />);
+  expect(screen.queryByText("Original AI draft")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /View evidence/ }));
   expect(await screen.findByText(/<script>alert/)).toBeTruthy();
   expect(document.querySelector("script")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Revised" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+  fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "low" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Bug");
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Revised" } });
+  fireEvent.change(screen.getByLabelText("Explanation"), { target: { value: "Revised details" } });
+  fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "low" } });
+  fireEvent.change(screen.getByLabelText("Failure scenario"), { target: { value: "Revised failure" } });
+  fireEvent.change(screen.getByLabelText("Suggested fix"), { target: { value: "Revised fix" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(updateFinding).toHaveBeenCalledOnce());
   expect(vi.mocked(updateFinding).mock.calls[0][3]).toBe("edited");
+  expect(vi.mocked(updateFinding).mock.calls[0][4]).toEqual({
+    title: "Revised",
+    explanation: "Revised details",
+    severity: "low",
+    failure_scenario: "Revised failure",
+    suggested_fix: "Revised fix",
+  });
+  expect(review.findings[0].original).toEqual(content);
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(screen.getByText(/Draft revision 1/)).toBeTruthy();
-  expect(screen.getByText(/Evidence: repository/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save local review" }));
   await waitFor(() => expect(saveLocal).toHaveBeenCalledOnce());
   expect(vi.mocked(saveLocal).mock.calls[0][2]).toEqual(["one"]);
   expect(await screen.findByText("Decision saved")).toBeTruthy();
+});
+
+it("rejects blank edit fields before sending an update", async () => {
+  render(<ReviewFindings review={review} refresh={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "   " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Complete all required fields");
+  expect(updateFinding).not.toHaveBeenCalled();
+});
+
+it("keeps the original AI draft collapsed and available after an edit", () => {
+  const edited = {
+    ...content,
+    title: "Revised",
+    explanation: "Revised details",
+    severity: "low" as const,
+    failure_scenario: "Revised failure",
+    suggested_fix: "Revised fix",
+  };
+  const editedReview = {
+    ...review,
+    draft_revision: 2,
+    findings: [{ ...review.findings[0], disposition: "edited" as const, current: edited }],
+  };
+  const { rerender } = render(<ReviewFindings review={review} refresh={() => {}} />);
+  expect(screen.queryByText("Original AI draft")).toBeNull();
+
+  rerender(<ReviewFindings review={editedReview} refresh={() => {}} />);
+  const summary = screen.getByText("Original AI draft");
+  const details = summary.closest("details");
+  expect(details?.open).toBe(false);
+  fireEvent.click(summary);
+  expect(screen.getByText("Bug")).toBeTruthy();
+  expect(screen.getByText("Details")).toBeTruthy();
+  expect(screen.getByText("high", { selector: "dd" })).toBeTruthy();
+  expect(screen.getByText("Failure")).toBeTruthy();
+  expect(screen.getByText("Fix")).toBeTruthy();
+});
+
+it("accepts a finding without publishing and exposes its accepted status", async () => {
+  vi.mocked(updateFinding).mockResolvedValue();
+  const refresh = vi.fn();
+  const pending = {
+    ...review,
+    findings: [{ ...review.findings[0], disposition: "pending" as const }],
+  };
+  const { rerender } = render(<ReviewFindings review={pending} refresh={refresh} />);
+  expect(screen.getByText("Pending")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(updateFinding).toHaveBeenCalledOnce());
+  expect(vi.mocked(updateFinding).mock.calls[0][3]).toBe("accepted");
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(publishPreview).not.toHaveBeenCalled();
+
+  rerender(<ReviewFindings review={{
+    ...pending,
+    draft_revision: 2,
+    findings: [{ ...pending.findings[0], disposition: "accepted" }],
+  }} refresh={refresh} />);
+  expect(screen.getByText("Accepted")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Preview GitHub COMMENT payload" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("dismisses a finding and excludes it from the review preview", async () => {
+  vi.mocked(updateFinding).mockResolvedValue();
+  const refresh = vi.fn();
+  const pending = {
+    ...review,
+    findings: [{ ...review.findings[0], disposition: "pending" as const }],
+  };
+  const { rerender } = render(<ReviewFindings review={pending} refresh={refresh} />);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(updateFinding).toHaveBeenCalledOnce());
+  expect(vi.mocked(updateFinding).mock.calls[0][3]).toBe("dismissed");
+  expect(publishPreview).not.toHaveBeenCalled();
+
+  rerender(<ReviewFindings review={{
+    ...pending,
+    draft_revision: 2,
+    findings: [{ ...pending.findings[0], disposition: "dismissed" }],
+  }} refresh={refresh} />);
+  expect(screen.getByText("Dismissed")).toBeTruthy();
+  expect(screen.getByText("No findings selected.")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Preview GitHub COMMENT payload" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("sends only accepted or edited findings into the publication preview", async () => {
+  vi.mocked(getPublicationPreview).mockResolvedValue({
+    preview_id: "preview",
+    payload_sha256: "digest",
+    confirmation_sha256: "confirmation",
+    payload: { event: "COMMENT", commit_id: "abc", body: "Review text", comments: [] },
+  });
+  const dismissed = { ...review.findings[0], stable_id: "two", disposition: "dismissed" as const };
+  render(<ReviewFindings review={{ ...review, findings: [review.findings[0], dismissed] }} refresh={() => {}} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Preview GitHub COMMENT payload" }));
+  await waitFor(() => expect(getPublicationPreview).toHaveBeenCalledOnce());
+  expect(vi.mocked(getPublicationPreview).mock.calls[0][2]).toEqual(["one"]);
+  expect(publishPreview).not.toHaveBeenCalled();
 });
 
 it("displays stale-edit conflicts and disables controls after a decision", async () => {

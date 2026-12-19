@@ -25,6 +25,17 @@ class Settings(BaseSettings):
     llm_model: str = Field(min_length=1)
     github_token: SecretStr | None = None
     enable_github_publish: bool = False
+    langsmith_tracing: bool = False
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = Field(default="pr-review-assistant", min_length=1)
+    langsmith_endpoint: str = "https://aws.api.smith.langchain.com"
+    langsmith_agent_id: str | None = Field(default=None, min_length=1)
+    langsmith_agent_environment: str | None = Field(
+        default=None,
+        pattern=r"^(local|development|staging|production)$",
+    )
+    langsmith_hide_inputs: bool = True
+    langsmith_hide_outputs: bool = True
     frontend_origin: str
     vite_api_base_url: str
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1")
@@ -77,6 +88,14 @@ class Settings(BaseSettings):
             raise ValueError("MODEL_CONTEXT_TOKENS must leave capacity for model output")
         if self.enable_github_publish and not self.github_token:
             raise ValueError("GITHUB_TOKEN is required when ENABLE_GITHUB_PUBLISH is true")
+        if self.langsmith_tracing and not self.langsmith_api_key:
+            raise ValueError("LANGSMITH_API_KEY is required when LANGSMITH_TRACING is true")
+        if self.langsmith_tracing:
+            parsed = urlparse(self.langsmith_endpoint)
+            if parsed.scheme != "https" or not parsed.hostname:
+                raise ValueError("LANGSMITH_ENDPOINT must be an HTTPS URL")
+            if parsed.path not in {"", "/"} or parsed.params or parsed.query or parsed.fragment:
+                raise ValueError("LANGSMITH_ENDPOINT must not contain a path, query, or fragment")
         return self
 
 

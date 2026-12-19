@@ -18,6 +18,7 @@ from app.api.health import router as health_router
 from app.api.reviews import router as reviews_router
 from app.config import Settings, get_settings
 from app.db.session import create_engine
+from app.observability.langsmith import configure_langsmith
 from app.observability.logging import configure_logging
 
 
@@ -35,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create the API with local-host and exact-origin protections."""
 
     selected_settings = settings or get_settings()
+    configure_langsmith(selected_settings)
     app = FastAPI(title="PR Code Review Assistant", version="0.1.0", lifespan=lifespan)
     app.state.settings = selected_settings
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(selected_settings.allowed_hosts))

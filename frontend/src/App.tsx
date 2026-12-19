@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getHistory, getReview, getWorkerAvailability, submitReview, subscribeReview,
-  type ReviewHistory, type ReviewSummary } from "./api/client";
+  REVIEW_HISTORY_PAGE_SIZE, type ReviewHistory, type ReviewSummary } from "./api/client";
 import { ReviewFindings } from "./ReviewFindings";
 import { PublicationStatus } from "./PublicationStatus";
 import { ReviewActions } from "./ReviewActions";
@@ -82,6 +82,25 @@ function reasonLabel(reason: string): string {
   return labels[reason] ?? reason.replaceAll("_", " ");
 }
 
+function historyStatusClass(status: string): string {
+  const styles: Record<string, string> = {
+    completed: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    failed: "border-rose-200 bg-rose-50 text-rose-800",
+    running: "border-blue-200 bg-blue-50 text-blue-800",
+    queued: "border-slate-200 bg-slate-100 text-slate-700",
+    awaiting_approval: "border-amber-200 bg-amber-50 text-amber-800",
+    cancelled: "border-slate-200 bg-slate-100 text-slate-600",
+    stale: "border-orange-200 bg-orange-50 text-orange-800",
+    unsupported: "border-violet-200 bg-violet-50 text-violet-800",
+  };
+  return styles[status] ?? "border-slate-200 bg-slate-100 text-slate-700";
+}
+
+function historyDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
 export function App(): React.JSX.Element {
   const [input, setInput] = useState("");
   const [reviewId, setReviewId] = useState("");
@@ -102,6 +121,10 @@ export function App(): React.JSX.Element {
   const [offset, setOffset] = useState(0);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [progress, setProgress] = useState<{ id: string; label: string }[]>([]);
+  const workerLabel = worker === "available" ? "Review worker available" :
+    worker === "unavailable" ? "No review worker available" : "Review worker availability unknown";
+  const workerDot = worker === "available" ? "bg-emerald-400" :
+    worker === "unavailable" ? "bg-rose-400" : "bg-amber-400";
 
   useEffect(() => () => submissionController.current?.abort(), []);
 
@@ -213,53 +236,110 @@ export function App(): React.JSX.Element {
   }
 
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">PR Code Review Assistant</h1>
-      <p className="mt-2 text-sm" role="status">{worker === "available" ? "Review worker available" :
-        worker === "unavailable" ? "No review worker available" : "Review worker availability unknown"}</p>
-      <form onSubmit={(event) => { void submitPullRequest(event); }} className="mt-6 flex flex-col items-start gap-2">
-        <label htmlFor="pr-url" className="font-medium">Public GitHub pull request URL</label>
-        <input id="pr-url" type="url" required value={prUrl} onChange={(event) => setPrUrl(event.target.value)}
-          className="w-full rounded border border-slate-400 bg-white px-3 py-2" placeholder="https://github.com/owner/repo/pull/123" />
-        <p className="text-sm text-slate-700">Public repository content is sent to the configured model provider for review.</p>
-        <button disabled={submitting} className="rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50">
-          {submitting ? "Submitting…" : "Submit review"}</button>
-        {submissionError && <p role="alert" className="text-red-800">{submissionError}</p>}
-      </form>
-      <section className="mt-8" aria-label="Review history">
-        <div className="flex items-center justify-between"><h2 className="text-xl font-semibold">Review history</h2>
-          <button type="button" className="underline" onClick={() => setHistoryVersion((value) => value + 1)}>Refresh history</button></div>
-        {historyLoading && <p role="status">Loading history…</p>}
-        {historyError && <p role="alert" className="text-red-800">{historyError}</p>}
-        {history && !historyLoading && history.items.length === 0 && <p>No reviews on this page.</p>}
-        {history && history.items.length > 0 && <ul className="mt-2 space-y-2">
-          {history.items.map((item) => <li key={item.id} className="rounded border border-slate-300 bg-white p-3">
-            <button type="button" className="break-all text-left underline" onClick={() => {
-              setInput(item.id); setReviewId(item.id); setRequest((value) => value + 1);
-            }}>{item.pr_url}</button>
-            <span className="ml-2">{item.status.replaceAll("_", " ")}</span>
-          </li>)}
-        </ul>}
-        <div className="mt-3 flex gap-4">
-          <button type="button" disabled={offset === 0 || historyLoading} className="underline disabled:opacity-40"
-            onClick={() => setOffset(Math.max(0, offset - 20))}>Previous</button>
-          <button type="button" disabled={historyLoading || history?.next_offset == null} className="underline disabled:opacity-40"
-            onClick={() => { if (history?.next_offset != null) setOffset(history.next_offset); }}>Next</button>
+    <main className="min-h-screen bg-slate-100 px-4 py-6 text-slate-900 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-6xl">
+        <header className="flex flex-col justify-between gap-5 rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-lg sm:flex-row sm:items-end sm:p-8">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-200">Local review workspace</p>
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">PR Code Review Assistant</h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">
+              Review public Python pull requests with bounded context and evidence-backed findings.
+            </p>
+          </div>
+          <p className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2 text-sm text-slate-100"
+            role="status">
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${workerDot}`} />
+            {workerLabel}
+          </p>
+        </header>
+
+        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Submit a review">
+            <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">New review</p>
+            <h2 className="mt-1 text-xl font-semibold tracking-tight">Start with a pull request</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Enter a public GitHub PR URL. Repository content is sent to the configured model provider for review.
+            </p>
+            <form onSubmit={(event) => { void submitPullRequest(event); }} className="mt-5 flex flex-col items-start gap-3">
+              <label htmlFor="pr-url" className="w-full text-sm font-medium text-slate-800">Public GitHub pull request URL</label>
+              <input id="pr-url" type="url" required value={prUrl} onChange={(event) => setPrUrl(event.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                placeholder="https://github.com/owner/repo/pull/123" />
+              <button disabled={submitting}
+                className="rounded-xl bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                {submitting ? "Submitting…" : "Submit review"}
+              </button>
+              {submissionError && <p role="alert" className="text-sm text-rose-700">{submissionError}</p>}
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Review history">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">Your workspace</p>
+                <h2 className="mt-1 text-xl font-semibold tracking-tight">Review history</h2>
+                <p className="mt-1 text-sm text-slate-600">Showing up to {REVIEW_HISTORY_PAGE_SIZE} reviews per page.</p>
+              </div>
+              <button type="button" className="rounded-lg px-3 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+                onClick={() => setHistoryVersion((value) => value + 1)}>Refresh</button>
+            </div>
+            {historyLoading && <p role="status" className="mt-5 text-sm text-slate-600">Loading history…</p>}
+            {historyError && <p role="alert" className="mt-5 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{historyError}</p>}
+            {history && !historyLoading && history.items.length === 0 && <p className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">No reviews on this page.</p>}
+            {history && history.items.length > 0 &&
+              <ul className="mt-5 space-y-2">
+                {history.items.map((item) => <li key={item.id} className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 transition hover:border-indigo-200 hover:bg-indigo-50/40 sm:flex-row sm:items-center">
+                  <button type="button" className="min-w-0 break-all text-left text-sm font-medium text-slate-800 hover:text-indigo-700 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-indigo-700"
+                    onClick={() => {
+                      setInput(item.id); setReviewId(item.id); setRequest((value) => value + 1);
+                    }}>{item.pr_url}</button>
+                  <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1">
+                    <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold capitalize ${historyStatusClass(item.status)}`}>
+                      {item.status.replaceAll("_", " ")}
+                    </span>
+                    <time className="text-xs text-slate-500" dateTime={item.created_at}>{historyDate(item.created_at)}</time>
+                  </div>
+                </li>)}
+              </ul>}
+            {history && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <p className="text-sm text-slate-600">
+                  {history.items.length > 0
+                    ? <>Showing {history.items.length} {history.items.length === 1 ? "review" : "reviews"} on this page · </> : null}
+                  Page {Math.floor(offset / REVIEW_HISTORY_PAGE_SIZE) + 1}
+                </p>
+                <nav className="flex gap-2" aria-label="Review history pagination">
+                  <button type="button" disabled={offset === 0 || historyLoading}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    onClick={() => setOffset(Math.max(0, offset - REVIEW_HISTORY_PAGE_SIZE))}>Previous page</button>
+                  <button type="button" disabled={historyLoading || history.next_offset == null}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    onClick={() => { if (history.next_offset != null) setOffset(history.next_offset); }}>Next page</button>
+                </nav>
+              </div>}
+          </section>
         </div>
-      </section>
-      <p className="mt-8 text-slate-700">Or look up an existing review by its ID.</p>
-      <form onSubmit={submit} className="mt-6 flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 font-medium" htmlFor="review-id">
-          Review ID
-          <input id="review-id" value={input} onChange={(event) => setInput(event.target.value)}
-            className="w-80 max-w-full rounded border border-slate-400 bg-white px-3 py-2 font-normal" />
-        </label>
-        <button type="submit" className="rounded bg-slate-800 px-4 py-2 text-white">Load review</button>
-      </form>
-      {loading && <p role="status" className="mt-5">Loading review…</p>}
-      {error && <p role="alert" className="mt-5 text-red-800">{error}</p>}
-      {review && <section className="mt-6 rounded border border-slate-300 bg-white p-5" aria-label="Review status">
-        <h2 className="text-xl font-semibold">Review status</h2>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Load an existing review">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Open a saved review</h2>
+              <p className="text-sm text-slate-600">Paste a review ID if you want to open one directly.</p>
+            </div>
+            <form onSubmit={submit} className="mt-3 flex flex-wrap items-end gap-3 sm:mt-0">
+              <label className="flex flex-col gap-1 text-sm font-medium text-slate-800" htmlFor="review-id">
+                Review ID
+                <input id="review-id" value={input} onChange={(event) => setInput(event.target.value)}
+                  className="w-80 max-w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal shadow-sm outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100" />
+              </label>
+              <button type="submit" className="rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800">Load review</button>
+            </form>
+          </div>
+        </section>
+
+        {loading && <p role="status" className="mt-5 text-sm text-slate-600">Loading review…</p>}
+        {error && <p role="alert" className="mt-5 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+        {review && <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Review status">
+        <h2 className="text-xl font-semibold tracking-tight">Review status</h2>
         <p className="mt-2 text-sm" role="status">{connection === "connected" ? "Live updates connected" :
           connection === "disconnected" ? "Live updates disconnected; reconnecting. Displayed information may be out of date." :
           "Connecting live updates…"}</p>
@@ -316,6 +396,7 @@ export function App(): React.JSX.Element {
         {review.draft_revision > 0 &&
           <ReviewFindings key={`${review.id}:${review.draft_revision}:${review.decision_recorded}`} review={review} refresh={() => setRequest((value) => value + 1)} />}
       </section>}
+      </div>
     </main>
   );
 }

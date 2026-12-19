@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.config import get_settings
 from app.db.session import create_engine, create_session_factory
 from app.integrations.groq_provider import GroqModelProvider
+from app.observability.langsmith import configure_langsmith
 from app.observability.logging import configure_logging
 from app.services.job_leases import JobLeaseService
 from app.services.publication_reconciliation import reconciliation_handler
@@ -87,6 +88,7 @@ async def run() -> None:
     """Run the local review worker with validated runtime dependencies."""
 
     settings = get_settings()
+    configure_langsmith(settings)
     engine = create_engine(settings.database_url)
     try:
         factory = create_session_factory(engine)

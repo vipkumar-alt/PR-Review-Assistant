@@ -6,6 +6,7 @@ import { getHistory, getReview, submitReview, subscribeReview, type ReviewSummar
 
 vi.mock("./api/client", () => ({ getReview: vi.fn(), subscribeReview: vi.fn(() => () => {}),
   getWorkerAvailability: vi.fn(async () => "unavailable"),
+  REVIEW_HISTORY_PAGE_SIZE: 10,
   getHistory: vi.fn(async () => ({ items: [], next_offset: null })), submitReview: vi.fn() }));
 const mockedGetReview = vi.mocked(getReview);
 const mockedSubscribe = vi.mocked(subscribeReview);
@@ -138,5 +139,31 @@ describe("review lookup", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "https://github.com/a/b/pull/1" }));
     expect(await screen.findByText("awaiting approval")).toBeTruthy();
+  });
+
+  it("shows ten review records per page and navigates between pages", async () => {
+    const firstPage = Array.from({ length: 10 }, (_, index) => ({
+      id: `${index}-${id}`,
+      pr_url: `https://github.com/a/b/pull/${index + 1}`,
+      status: "queued",
+      created_at: "2026-01-01T00:00:00Z",
+    }));
+    const getHistoryMock = vi.mocked(getHistory);
+    getHistoryMock.mockResolvedValueOnce({ items: firstPage, next_offset: 10 })
+      .mockResolvedValueOnce({ items: [firstPage[0]], next_offset: null })
+      .mockResolvedValueOnce({ items: firstPage, next_offset: 10 });
+    render(<App />);
+
+    expect(await screen.findAllByRole("button", { name: /^https:\/\/github\.com\/a\/b\/pull\// })).toHaveLength(10);
+    expect(screen.getByText("Showing 10 reviews on this page · Page 1")).toBeTruthy();
+    expect(getHistoryMock).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Showing 1 review on this page · Page 2")).toBeTruthy();
+    expect(getHistoryMock).toHaveBeenNthCalledWith(2, 10, expect.any(AbortSignal));
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Showing 10 reviews on this page · Page 1")).toBeTruthy();
+    expect(getHistoryMock).toHaveBeenNthCalledWith(3, 0, expect.any(AbortSignal));
   });
 });

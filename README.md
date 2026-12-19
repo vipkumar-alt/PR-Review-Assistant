@@ -117,6 +117,8 @@ The default of 100 tool attempts reflects an observed three-file Python review t
 
 Create a Groq API key in the [Groq console](https://console.groq.com/keys) and set `GROQ_API_KEY` in `.env`. Set `LLM_MODEL` to a Groq model available to your account that supports tool calling, and set `MODEL_CONTEXT_TOKENS` to that model's documented context window. The backend sends review context to Groq through its [OpenAI-compatible API](https://console.groq.com/docs/openai); the OpenAI key is not used. Check the [Groq model list](https://console.groq.com/docs/models) for access and current limits. No live Groq request is made by the normal test suite.
 
+LangSmith tracing is optional and disabled by default. To enable it locally, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_ENDPOINT=https://aws.api.smith.langchain.com`, `LANGSMITH_AGENT_ID=pr-code-reviewer`, and `LANGSMITH_AGENT_ENVIRONMENT=local` in `.env`. The API and worker configure LangChain tracing from these server-side settings. Agent addressing removes legacy project routing variables. Inputs and outputs are hidden by default so repository source and model output are not uploaded; set `LANGSMITH_HIDE_INPUTS=false` or `LANGSMITH_HIDE_OUTPUTS=false` only when those values are intentionally permitted. LangSmith credentials must remain in `.env`, never in frontend variables or committed files.
+
 ## Intended run commands
 
 Use separate terminals with the Python environment activated and the repository root as the working directory:
@@ -134,7 +136,7 @@ npm --prefix frontend run dev -- --host 127.0.0.1
 
 Open http://127.0.0.1:5173. The frontend URL must exactly match `FRONTEND_ORIGIN` in `.env`; `localhost` and `127.0.0.1` count as different origins. Backend API documentation is at http://127.0.0.1:8000/docs. Review execution requires the worker. The dashboard polls worker availability every 15 seconds; its database heartbeat expires 30 seconds after the last update.
 
-The dashboard can submit a public GitHub PR, browse review history, inspect findings and evidence, edit or dismiss findings, save a local decision, retry failed or stale reviews as new linked reviews, request cancellation, and explicitly delete eligible local reviews. It can also generate a read-only candidate GitHub COMMENT payload; the preview is not bound to a publication decision and cannot be posted. Component tests and fixture-backed browser flows exercise local review interactions without external writes.
+The dashboard can submit a public GitHub PR, browse review history ten records per page, inspect findings and evidence, accept, dismiss, or edit findings, save a local decision, retry failed or stale reviews as new linked reviews, request cancellation, and explicitly delete eligible local reviews. Original AI drafts remain available when edits are made. It can also generate a read-only candidate GitHub COMMENT payload; the preview is not bound to a publication decision and cannot be posted. Component tests and fixture-backed browser flows exercise local review interactions without external writes.
 
 Bind the local PostgreSQL server to loopback. Use exact-origin CORS and reject unexpected browser origins/hosts on mutation endpoints. This local MVP must not be exposed publicly; remote deployment requires the authentication work listed in the backlog.
 

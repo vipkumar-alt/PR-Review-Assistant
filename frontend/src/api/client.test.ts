@@ -1,8 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { subscribeReview } from "./client";
+import { getHistory, subscribeReview } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("requests ten reviews for each history page", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ items: [], next_offset: null }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const signal = new AbortController().signal;
+
+  await getHistory(10, signal);
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining("/api/reviews?limit=10&offset=10"),
+    { signal },
+  );
+});
 
 it("refreshes on progress, retention reset and reconnect, then closes the stream", () => {
   class FakeSource extends EventTarget {

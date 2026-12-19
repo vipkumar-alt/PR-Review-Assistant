@@ -41,6 +41,7 @@ test("reviews, edits, previews and saves a fixture without external writes", asy
       const target = snapshot.findings[path.endsWith("/two") ? 1 : 0];
       target.disposition = data.disposition;
       if (data.changes.title) target.current.title = data.changes.title;
+      if (data.changes.severity) target.current.severity = data.changes.severity;
       snapshot.draft_revision += 1;
       return respond({ draft_revision: snapshot.draft_revision });
     }
@@ -66,11 +67,18 @@ test("reviews, edits, previews and saves a fixture without external writes", asy
   await expect(page.getByText("1: return '<script>untrusted</script>'")).toBeVisible();
   await expect(page.locator("pre script")).toHaveCount(0);
   await page.getByRole("article").filter({ hasText: "Dismissible finding" }).getByRole("button", { name: "Dismiss" }).click();
-  await expect(page.getByRole("article").filter({ hasText: "Dismissible finding" }).getByText(/dismissed/)).toBeVisible();
+  await expect(page.getByRole("article").filter({ hasText: "Dismissible finding" }).getByText("Dismissed")).toBeVisible();
   await page.getByRole("article").filter({ hasText: "Incorrect result" }).getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Corrected finding");
-  await page.getByRole("button", { name: "Save edit" }).click();
+  await page.getByLabel("Severity").selectOption("medium");
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Corrected finding").first()).toBeVisible();
+  await expect(page.getByText("medium severity")).toBeVisible();
+  const originalDraft = page.locator("details").filter({ hasText: "Original AI draft" });
+  await expect(originalDraft).toHaveJSProperty("open", false);
+  await originalDraft.locator("summary").click();
+  await expect(originalDraft.getByText("Incorrect result")).toBeVisible();
+  await expect(originalDraft.getByText("high", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Preview GitHub COMMENT payload" }).click();
   await expect(page.getByText(/Fixture preview/)).toBeVisible();
   await page.getByRole("button", { name: "Save local review" }).click();

@@ -21,6 +21,34 @@ def test_publishing_is_disabled_by_default() -> None:
     assert Settings(**valid_values()).enable_github_publish is False
 
 
+def test_langsmith_tracing_is_disabled_by_default() -> None:
+    settings = Settings(**valid_values())
+    assert settings.langsmith_tracing is False
+    assert settings.langsmith_api_key is None
+    assert settings.langsmith_hide_inputs is True
+    assert settings.langsmith_hide_outputs is True
+
+
+def test_langsmith_tracing_requires_an_api_key() -> None:
+    with pytest.raises(ValidationError, match="LANGSMITH_API_KEY"):
+        Settings(**valid_values(), langsmith_tracing=True)
+
+
+def test_langsmith_tracing_accepts_explicit_configuration() -> None:
+    settings = Settings(
+        **valid_values(),
+        langsmith_tracing=True,
+        langsmith_api_key="test-langsmith-key",
+        langsmith_project="pr-review-tests",
+        langsmith_endpoint="https://aws.api.smith.langchain.com",
+        langsmith_agent_id="pr-code-reviewer",
+        langsmith_agent_environment="local",
+    )
+    assert settings.langsmith_endpoint == "https://aws.api.smith.langchain.com"
+    assert settings.langsmith_agent_id == "pr-code-reviewer"
+    assert settings.langsmith_agent_environment == "local"
+
+
 def test_standard_fixture_does_not_read_developer_credentials(settings: Settings) -> None:
     assert settings.github_token is None
     assert settings.model_context_tokens is None

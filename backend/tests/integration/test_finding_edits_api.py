@@ -208,7 +208,7 @@ async def test_edit_concurrency_and_frozen_decision(settings, mode, monkeypatch)
                         json={
                             "draft_revision": 1,
                             "disposition": "edited",
-                            "changes": {"title": title},
+                            "changes": {"title": title, "severity": "medium"},
                         },
                     )
                     for title in ("Edit one", "Edit two")
@@ -229,7 +229,9 @@ async def test_edit_concurrency_and_frozen_decision(settings, mode, monkeypatch)
             assert snapshot["draft_revision"] == 2 and len(snapshot["findings"]) == 2
             updated = next(item for item in snapshot["findings"] if item["stable_id"] == "first")
             assert updated["original"]["title"] == "Original"
+            assert updated["original"]["severity"] == "high"
             assert updated["current"]["title"] in {"Edit one", "Edit two"}
+            assert updated["current"]["severity"] == "medium"
             assert updated["current"]["location"] == data["location"]
             preview_request = {
                 "draft_revision": 2,
@@ -1101,6 +1103,22 @@ async def test_edit_concurrency_and_frozen_decision(settings, mode, monkeypatch)
                     .where(SourceCache.review_id == review_id)
                     .values(content=content)
                 )
+            after_dismissal = (await client.get(f"/api/reviews/{review_id}")).json()
+            dismissed_finding = next(
+                item for item in after_dismissal["findings"] if item["stable_id"] == "second"
+            )
+            assert dismissed_finding["disposition"] == "dismissed"
+            assert (
+                await client.post(
+                    f"/api/reviews/{review_id}/publication-preview",
+                    json={
+                        **preview_request,
+                        "draft_revision": 3,
+                        "finding_ids": ["second"],
+                        "preview_id": str(uuid4()),
+                    },
+                )
+            ).status_code == 409
             response = await client.post(
                 f"/api/reviews/{review_id}/decision",
                 json={

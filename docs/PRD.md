@@ -127,6 +127,7 @@ Initial quality goals, to measure rather than claim:
 - Only trusted backend code can call GitHub write operations; review tools are read-only.
 - Secrets remain server-side and are excluded from logs, checkpoints, SSE payloads, and model messages.
 - Public repository content is sent to the selected model provider; disclose that in setup/submission guidance.
+- LangSmith tracing is optional and disabled by default. When explicitly enabled, it must remain server-side, address the `pr-code-reviewer` agent in the `local` environment on the AWS regional endpoint, and hide model inputs/outputs by default. Tracing opt-in does not change the read-only review or guarded publication workflow.
 - Log job IDs, stage durations, tool names, retry counts, and usage without raw source or credentials by default.
 - Local operator can delete a non-running review and its associated cache, events, decisions, and checkpoints. Publication records already on GitHub are unaffected.
 

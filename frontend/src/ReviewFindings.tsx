@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getEvidence, getPublicationPreview, publishPreview, saveLocal, updateFinding, type EvidenceLine, type EvidenceRange,
-  type Finding, type PublicationPreview, type ReviewSummary } from "./api/client";
+  type Finding, type FindingDisposition, type FindingEditChanges, type FindingSeverity, type PublicationPreview, type ReviewSummary } from "./api/client";
 
 function EvidenceView({ reviewId, range }: { reviewId: string; range: EvidenceRange }): React.JSX.Element {
   const [lines, setLines] = useState<EvidenceLine[] | null>(null);
@@ -24,10 +24,31 @@ function EvidenceView({ reviewId, range }: { reviewId: string; range: EvidenceRa
   </div>;
 }
 
+const dispositionLabels: Record<FindingDisposition, string> = {
+  pending: "Pending",
+  accepted: "Accepted",
+  dismissed: "Dismissed",
+  edited: "Edited · included",
+};
+
+const dispositionStyles: Record<FindingDisposition, string> = {
+  pending: "border-amber-200 bg-amber-50 text-amber-800",
+  accepted: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  dismissed: "border-rose-200 bg-rose-50 text-rose-800",
+  edited: "border-indigo-200 bg-indigo-50 text-indigo-800",
+};
+
+const severityStyles: Record<FindingSeverity, string> = {
+  high: "border-rose-200 bg-rose-50 text-rose-800",
+  medium: "border-amber-200 bg-amber-50 text-amber-800",
+  low: "border-sky-200 bg-sky-50 text-sky-800",
+};
+
 function FindingCard({ review, finding, refresh }: { review: ReviewSummary; finding: Finding; refresh: () => void }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(finding.current.title);
   const [explanation, setExplanation] = useState(finding.current.explanation);
+  const [severity, setSeverity] = useState<FindingSeverity>(finding.current.severity);
   const [scenario, setScenario] = useState(finding.current.failure_scenario);
   const [fix, setFix] = useState(finding.current.suggested_fix);
   const [busy, setBusy] = useState(false);
@@ -36,7 +57,13 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const editable = review.status === "awaiting_approval" && !review.decision_recorded;
-  async function change(disposition: string, changes: Record<string, string> = {}): Promise<void> {
+  const current = finding.current;
+  const original = finding.original;
+  const originalDiffers = original.title !== current.title || original.explanation !== current.explanation ||
+    original.severity !== current.severity || original.failure_scenario !== current.failure_scenario ||
+    original.suggested_fix !== current.suggested_fix;
+
+  async function change(disposition: FindingDisposition, changes: FindingEditChanges = {}): Promise<void> {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError("");
     const active = new AbortController(); controller.current = active;
@@ -45,19 +72,65 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
     } catch (reason: unknown) { if (!active.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not update finding.");
     } finally { lock.current = false; if (!active.signal.aborted) setBusy(false); }
   }
+  function openEditor(): void {
+    setTitle(current.title);
+    setExplanation(current.explanation);
+    setSeverity(current.severity);
+    setScenario(current.failure_scenario);
+    setFix(current.suggested_fix);
+    setError("");
+    setEditing(true);
+  }
+  function cancelEditor(): void {
+    setEditing(false);
+    setError("");
+  }
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    void change("edited", { title, explanation, failure_scenario: scenario, suggested_fix: fix });
+    const changes: FindingEditChanges = {
+      title: title.trim(),
+      explanation: explanation.trim(),
+      severity,
+      failure_scenario: scenario.trim(),
+      suggested_fix: fix.trim(),
+    };
+    if (!changes.title || !changes.explanation || !changes.failure_scenario || !changes.suggested_fix) {
+      setError("Complete all required fields before saving.");
+      return;
+    }
+    void change("edited", changes);
   }
-  const current = finding.current;
-  return <article className="mt-4 rounded border border-slate-300 p-4">
-    <h4 className="font-semibold">{current.title}</h4>
-    <p>{current.severity} severity · {current.category} · {finding.disposition}</p>
-    <p className="mt-2 break-all">{current.location.path} ({current.location.side}) lines {current.location.start_line}–{current.location.end_line}</p>
-    <p className="mt-2 whitespace-pre-wrap">{current.explanation}</p>
-    <p className="mt-2 whitespace-pre-wrap"><strong>Failure scenario:</strong> {current.failure_scenario}</p>
-    <p className="mt-2 whitespace-pre-wrap"><strong>Suggested fix:</strong> {current.suggested_fix}</p>
-    <p className="mt-2">Confidence: {current.confidence} — {current.confidence_rationale}</p>
+
+  return <article className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <div className="min-w-0">
+      <h4 className="text-lg font-semibold leading-6 text-slate-900">{current.title}</h4>
+      <div className="mt-2 flex flex-wrap gap-2" aria-label="Finding classification">
+        <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold capitalize ${severityStyles[current.severity]}`}>
+          {current.severity} severity
+        </span>
+        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium capitalize text-slate-700">
+          {current.category}
+        </span>
+        <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${dispositionStyles[finding.disposition]}`}>
+          {dispositionLabels[finding.disposition]}
+        </span>
+      </div>
+    </div>
+    <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+      <span className="font-medium">Location:</span> {current.location.path} · {current.location.side} lines {current.location.start_line}–{current.location.end_line}
+    </p>
+    <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{current.explanation}</p>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div>
+        <h5 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Failure scenario</h5>
+        <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-slate-700">{current.failure_scenario}</p>
+      </div>
+      <div>
+        <h5 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Suggested fix</h5>
+        <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-slate-700">{current.suggested_fix}</p>
+      </div>
+    </div>
+    <p className="mt-3 text-xs text-slate-500">Confidence: {current.confidence} — {current.confidence_rationale}</p>
     {current.evidence.map((item, index) => {
       const range = review.evidence_ranges.find((entry) => entry.repository_id === String(item.source.repository_id) &&
         entry.revision === item.source.revision && entry.path === item.source.path && entry.content_sha256 === item.content_sha256 &&
@@ -65,26 +138,45 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
       return range ? <EvidenceView key={`${range.id}:${index}`} reviewId={review.id} range={range} /> :
         <p key={index}>Evidence unavailable: {item.source.path} lines {item.source.start_line}–{item.source.end_line}</p>;
     })}
-    <details className="mt-3"><summary>Original finding</summary>
-      <p className="whitespace-pre-wrap">{finding.original.title}: {finding.original.explanation}</p>
-      <p>{finding.original.severity} severity · {finding.original.category} · {finding.original.location.path}:{finding.original.location.start_line}–{finding.original.location.end_line} ({finding.original.location.side})</p>
-      <p className="whitespace-pre-wrap">Failure scenario: {finding.original.failure_scenario}</p>
-      <p className="whitespace-pre-wrap">Suggested fix: {finding.original.suggested_fix}</p>
-      <p>Confidence: {finding.original.confidence} — {finding.original.confidence_rationale}</p>
-    </details>
-    {editable && <div className="mt-3 flex flex-wrap gap-3">
-      <button type="button" className="underline" disabled={busy} onClick={() => { void change("accepted"); }}>Accept</button>
-      <button type="button" className="underline" disabled={busy} onClick={() => { void change("dismissed"); }}>Dismiss</button>
-      <button type="button" className="underline" disabled={busy} onClick={() => setEditing(!editing)}>Edit</button>
+    {originalDiffers && <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium text-slate-700">Original AI draft</summary>
+      <dl className="mt-3 space-y-2 text-sm">
+        <div><dt className="font-medium text-slate-600">Title</dt><dd className="whitespace-pre-wrap">{original.title}</dd></div>
+        <div><dt className="font-medium text-slate-600">Explanation</dt><dd className="whitespace-pre-wrap">{original.explanation}</dd></div>
+        <div><dt className="font-medium text-slate-600">Severity</dt><dd className="capitalize">{original.severity}</dd></div>
+        <div><dt className="font-medium text-slate-600">Failure scenario</dt><dd className="whitespace-pre-wrap">{original.failure_scenario}</dd></div>
+        <div><dt className="font-medium text-slate-600">Suggested fix</dt><dd className="whitespace-pre-wrap">{original.suggested_fix}</dd></div>
+      </dl>
+    </details>}
+    {editable && !editing && <div className="mt-4 flex flex-wrap gap-2">
+      <button type="button" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={busy || finding.disposition === "accepted"} onClick={() => { void change("accepted"); }}>Accept</button>
+      <button type="button" className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={busy || finding.disposition === "dismissed"} onClick={() => { void change("dismissed"); }}>Dismiss</button>
+      <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={busy} onClick={openEditor}>Edit</button>
     </div>}
-    {editable && editing && <form onSubmit={submit} className="mt-3 flex flex-col gap-2">
-      <label>Title<input required maxLength={300} className="block w-full border p-2" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-      <label>Explanation<textarea required maxLength={4000} className="block w-full border p-2" value={explanation} onChange={(e) => setExplanation(e.target.value)} /></label>
-      <label>Failure scenario<textarea required maxLength={4000} className="block w-full border p-2" value={scenario} onChange={(e) => setScenario(e.target.value)} /></label>
-      <label>Suggested fix<textarea required maxLength={4000} className="block w-full border p-2" value={fix} onChange={(e) => setFix(e.target.value)} /></label>
-      <button type="submit" disabled={busy} className="self-start underline">Save edit</button>
+    {editable && editing && <form onSubmit={submit} className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
+      <h5 className="font-semibold text-slate-900">Edit finding</h5>
+      <div className="mt-3 grid gap-3">
+        <label className="text-sm font-medium text-slate-700">Title<input required maxLength={300} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label className="text-sm font-medium text-slate-700">Explanation<textarea required maxLength={4000} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" value={explanation} onChange={(e) => setExplanation(e.target.value)} /></label>
+        <label className="text-sm font-medium text-slate-700">Severity<select className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" value={severity}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (value === "high" || value === "medium" || value === "low") setSeverity(value);
+          }}>
+          <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+        </select></label>
+        <label className="text-sm font-medium text-slate-700">Failure scenario<textarea required maxLength={4000} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" value={scenario} onChange={(e) => setScenario(e.target.value)} /></label>
+        <label className="text-sm font-medium text-slate-700">Suggested fix<textarea required maxLength={4000} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" value={fix} onChange={(e) => setFix(e.target.value)} /></label>
+      </div>
+      <div className="mt-4 flex gap-2">
+        <button type="submit" disabled={busy} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50">Save changes</button>
+        <button type="button" disabled={busy} onClick={cancelEditor} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
+      </div>
     </form>}
-    {error && <p role="alert" className="mt-2 text-red-800">{error}</p>}
+    {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
   </article>;
 }
 
@@ -142,19 +234,13 @@ export function ReviewFindings({ review, refresh }: { review: ReviewSummary; ref
     <h3 className="text-lg font-semibold">Findings</h3>
     {review.findings.length === 0 && <p>No supported findings in this draft.</p>}
     {review.findings.map((item) => <FindingCard key={`${item.stable_id}:${review.draft_revision}`} review={review} finding={item} refresh={refresh} />)}
-    {review.status === "awaiting_approval" && !review.decision_recorded && <div className="mt-6 rounded border border-slate-300 p-4">
+    {review.status === "awaiting_approval" && !review.decision_recorded && <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <h3 className="font-semibold">Save-local preview</h3>
       <p>Draft revision {review.draft_revision}; repository {review.snapshot.repo_identity ?? "unavailable"}; base {review.snapshot.base_sha ?? "unavailable"}; merge base {review.snapshot.merge_base_sha ?? "unavailable"}; reviewed head {review.snapshot.head_sha ?? "unavailable"}.</p>
       <p>Only accepted or edited findings are saved. Pending and dismissed findings are excluded.</p>
       {selected.length === 0 ? <p>No findings selected.</p> : <ul className="mt-2 list-disc pl-5">
         {selected.map((item) => <li key={item.stable_id} className="whitespace-pre-wrap">
-          <strong>{item.current.title}</strong> ({item.current.severity}, {item.current.category}) — repository {item.current.location.repository_id}, revision {item.current.location.revision}, {item.current.location.path}:{item.current.location.start_line}–{item.current.location.end_line} ({item.current.location.side})
-          <p>{item.current.explanation}</p><p>Failure scenario: {item.current.failure_scenario}</p>
-          <p>Suggested fix: {item.current.suggested_fix}</p>
-          <p>Confidence: {item.current.confidence} — {item.current.confidence_rationale}</p>
-          {item.current.evidence.map((evidence, index) => <p key={index} className="break-all">
-            Evidence: repository {evidence.source.repository_id}, {evidence.source.revision}, {evidence.source.path}:{evidence.source.start_line}–{evidence.source.end_line} ({evidence.source.side}), SHA-256 {evidence.content_sha256}
-          </p>)}
+          <strong>{item.current.title}</strong> ({item.current.severity}, {item.current.category}) — {item.current.location.path}:{item.current.location.start_line}–{item.current.location.end_line} ({item.current.location.side})
         </li>)}
       </ul>}
       <div className="mt-4">
