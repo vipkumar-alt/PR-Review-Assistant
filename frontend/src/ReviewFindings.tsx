@@ -6,7 +6,9 @@ function EvidenceView({ reviewId, range }: { reviewId: string; range: EvidenceRa
   const [lines, setLines] = useState<EvidenceLine[] | null>(null);
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => () => {
+    controller.current?.abort();
+  }, []);
   async function load(): Promise<void> {
     controller.current?.abort();
     const active = new AbortController(); controller.current = active;
@@ -53,15 +55,46 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
   const [fix, setFix] = useState(finding.current.suggested_fix);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [publicationPreview, setPublicationPreview] = useState<PublicationPreview | null>(null);
+  const [publicationPreviewError, setPublicationPreviewError] = useState("");
+  const [publicationConfirmed, setPublicationConfirmed] = useState(false);
+  const [publicationBusy, setPublicationBusy] = useState(false);
+  const [publicationQueued, setPublicationQueued] = useState(false);
+  const [retryingPreview, setRetryingPreview] = useState(false);
   const lock = useRef(false);
   const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  const publicationController = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    controller.current?.abort();
+    publicationController.current?.abort();
+  }, []);
   const editable = review.status === "awaiting_approval" && !review.decision_recorded;
   const current = finding.current;
   const original = finding.original;
   const originalDiffers = original.title !== current.title || original.explanation !== current.explanation ||
     original.severity !== current.severity || original.failure_scenario !== current.failure_scenario ||
     original.suggested_fix !== current.suggested_fix;
+  const findingAttempts = review.publication_attempts
+    .filter((attempt) => (attempt.finding_ids ?? []).includes(finding.stable_id))
+    .slice()
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const latestAttempt = findingAttempts.at(-1) ?? null;
+  const publicationStatus = retryingPreview
+    ? null
+    : publicationQueued
+      ? "publishing"
+      : latestAttempt?.status === "published"
+        ? "published"
+        : latestAttempt?.status === "failed"
+          ? "failed"
+          : latestAttempt && ["prepared", "pending", "sending", "publishing", "unknown"].includes(latestAttempt.status)
+            ? "publishing"
+            : null;
+  const publicationError = latestAttempt?.error
+    ? latestAttempt.error === "github_rejected_permission"
+      ? "GitHub denied the review. Check the token's Pull Requests write permission."
+      : latestAttempt.error
+    : "";
 
   async function change(disposition: FindingDisposition, changes: FindingEditChanges = {}): Promise<void> {
     if (lock.current) return;
@@ -99,6 +132,60 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
       return;
     }
     void change("edited", changes);
+  }
+  async function prepareFindingPublication(): Promise<void> {
+    if (publicationBusy) return;
+    const active = new AbortController();
+    publicationController.current = active;
+    setPublicationBusy(true);
+    setPublicationPreviewError("");
+    setPublicationPreview(null);
+    setPublicationConfirmed(false);
+    try {
+      const value = await getPublicationPreview(
+        review.id,
+        review.draft_revision,
+        [finding.stable_id],
+        crypto.randomUUID(),
+        active.signal,
+      );
+      if (!active.signal.aborted) setPublicationPreview(value);
+    } catch (reason: unknown) {
+      if (!active.signal.aborted) {
+        setPublicationPreviewError(reason instanceof Error ? reason.message : "Could not prepare publication.");
+      }
+    } finally {
+      if (!active.signal.aborted) setPublicationBusy(false);
+    }
+  }
+  async function publishFinding(): Promise<void> {
+    if (!publicationPreview || !publicationConfirmed || publicationBusy) return;
+    const active = new AbortController();
+    publicationController.current = active;
+    setPublicationBusy(true);
+    setPublicationPreviewError("");
+    setRetryingPreview(false);
+    try {
+      await publishPreview(
+        review.id,
+        review.draft_revision,
+        [finding.stable_id],
+        publicationPreview,
+        crypto.randomUUID(),
+        active.signal,
+      );
+      if (!active.signal.aborted) {
+        setPublicationQueued(true);
+        setPublicationConfirmed(false);
+        refresh();
+      }
+    } catch (reason: unknown) {
+      if (!active.signal.aborted) {
+        setPublicationPreviewError(reason instanceof Error ? reason.message : "Could not queue publication.");
+      }
+    } finally {
+      if (!active.signal.aborted) setPublicationBusy(false);
+    }
   }
 
   return <article className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -176,6 +263,50 @@ function FindingCard({ review, finding, refresh }: { review: ReviewSummary; find
         <button type="button" disabled={busy} onClick={cancelEditor} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
       </div>
     </form>}
+    {editable && (finding.disposition === "accepted" || finding.disposition === "edited") &&
+      publicationStatus && <div className="mt-4" aria-live="polite">
+        {publicationStatus === "publishing" && <div className="flex items-center gap-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-3 text-sm text-sky-900">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-300 border-t-sky-700" aria-hidden="true" />
+          <div><p className="font-semibold">Publishing to GitHub</p><p className="mt-0.5 text-xs text-sky-700">The review worker is processing this finding.</p></div>
+        </div>}
+        {publicationStatus === "published" && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-900">
+          <p className="font-semibold">Published to GitHub</p>
+          {latestAttempt?.github_url && <a className="mt-1 inline-block font-medium underline" href={latestAttempt.github_url} target="_blank" rel="noreferrer">View published review</a>}
+        </div>}
+        {publicationStatus === "failed" && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+          <p className="font-semibold">Publication failed</p>
+          <p className="mt-1 text-xs">{publicationError || "GitHub rejected or could not complete the review."}</p>
+          <button type="button" disabled={publicationBusy}
+            className="mt-3 rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+            onClick={() => { setRetryingPreview(true); void prepareFindingPublication(); }}>Retry publication</button>
+        </div>}
+      </div>}
+    {editable && (finding.disposition === "accepted" || finding.disposition === "edited") &&
+      !publicationStatus &&
+      <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3" aria-label="Publish this finding">
+        <button type="button" disabled={publicationBusy || publicationQueued}
+          className="rounded-lg border border-sky-700 bg-white px-3 py-2 text-sm font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => { void prepareFindingPublication(); }}>
+          {publicationQueued ? "Publication queued" : "Publish this finding as a GitHub comment"}
+        </button>
+        {publicationPreviewError && <p role="alert" className="mt-2 text-sm text-rose-700">{publicationPreviewError}</p>}
+        {publicationPreview && <div className="mt-3">
+          <p className="text-sm font-medium">Exact payload SHA-256: {publicationPreview.payload_sha256}</p>
+          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-white p-3 text-xs">
+            {JSON.stringify(publicationPreview.payload, null, 2)}
+          </pre>
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={publicationConfirmed}
+              onChange={(event) => setPublicationConfirmed(event.target.checked)} />
+            <span>I confirm this exact COMMENT preview and captured snapshot for this finding.</span>
+          </label>
+          <button type="button" disabled={!publicationConfirmed || publicationBusy || publicationQueued}
+            className="mt-3 rounded-lg bg-sky-800 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-900 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => { void publishFinding(); }}>
+            Confirm and publish this finding
+          </button>
+        </div>}
+      </div>}
     {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
   </article>;
 }

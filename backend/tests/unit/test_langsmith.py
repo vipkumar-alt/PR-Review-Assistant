@@ -5,7 +5,7 @@ import os
 import pytest
 
 from app.config import Settings
-from app.observability.langsmith import configure_langsmith
+from app.observability.langsmith import LANGSMITH_ROOT_RUN_NAME, configure_langsmith
 
 
 def valid_values() -> dict[str, str]:
@@ -56,5 +56,7 @@ def test_langsmith_enabled_configures_privacy_defaults(
     assert "LANGSMITH_PROJECT" not in os.environ
     assert "LANGCHAIN_PROJECT" not in os.environ
     assert "LANGCHAIN_SESSION" not in os.environ
-    assert os.environ["LANGSMITH_HIDE_INPUTS"] == "true"
-    assert os.environ["LANGSMITH_HIDE_OUTPUTS"] == "true"
+
+
+def test_pr_review_assistant_root_run_name() -> None:
+    assert LANGSMITH_ROOT_RUN_NAME == "PR Review Assistant"

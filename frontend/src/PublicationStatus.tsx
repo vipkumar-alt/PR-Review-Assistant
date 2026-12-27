@@ -56,6 +56,19 @@ export function PublicationStatus({ review, refresh }: { review: ReviewSummary; 
   return <section className="mt-5 rounded border border-slate-300 p-4" aria-label="GitHub publication">
     <h3 className="font-semibold">GitHub publication</h3>
     <p>{messages[review.publication_status] ?? "Publication status unavailable. Reload the review."}</p>
+    {review.publication_status === "failed" && <p className="mt-2 text-sm text-rose-800">
+      {review.publication_attempts.find((item) => item.status === "failed")?.error
+        ? `GitHub rejected the review: ${({
+            github_rejected_permission: "the token lacks Pull Requests write permission or GitHub denied the account",
+            github_rejected_authentication: "authentication failed",
+            github_rejected_not_found: "the pull request or repository was not found",
+            github_rejected_validation: "the COMMENT payload was rejected",
+            github_rejected_rate_limited: "GitHub rate limits were exceeded",
+            github_rejected_bad_request: "GitHub rejected the request format",
+            github_rejected: "GitHub returned a rejection",
+          } as Record<string, string>)[review.publication_attempts.find((item) => item.status === "failed")?.error ?? ""] ?? "see the persisted publication error"}`
+        : "GitHub rejected or failed the publication request."}
+    </p>}
     {review.publication_status === "published" && reviewLink && <a className="underline" href={reviewLink} target="_blank" rel="noreferrer">View published review on GitHub</a>}
     {attested && <p className="mt-2">The operator attested that this review was not published; GitHub did not verify this assertion.</p>}
     {review.publication_status === "unknown" && <>

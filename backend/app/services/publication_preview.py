@@ -12,7 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Decision, Finding, Review
+from app.db.models import Finding, Review
 from app.graph.contracts import CandidateFinding, ReviewOutput
 from app.services.finding_validation import validate_candidates_in_session
 from app.services.snapshots import PullRequestSnapshot
@@ -123,8 +123,6 @@ async def build_publication_preview_in_session(
         or review.draft_revision != draft_revision
     ):
         raise PreviewConflict("draft is no longer available for preview")
-    if await session.scalar(select(Decision.id).where(Decision.review_id == review_id).limit(1)):
-        raise PreviewConflict("a decision has already been saved")
     rows = list(
         await session.scalars(
             select(Finding)

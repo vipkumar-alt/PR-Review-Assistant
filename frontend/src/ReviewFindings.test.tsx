@@ -214,3 +214,64 @@ it("previews and explicitly confirms the generated COMMENT payload", async () =>
   fireEvent.click(publishButton);
   await waitFor(() => expect(publishPreview).toHaveBeenCalledOnce());
 });
+
+it("offers per-finding publication only after acceptance", async () => {
+  vi.mocked(getPublicationPreview).mockResolvedValue({
+    preview_id: "finding-preview",
+    payload_sha256: "finding-digest",
+    confirmation_sha256: "finding-confirmation",
+    payload: { event: "COMMENT", commit_id: "a".repeat(40), body: "One finding", comments: [] },
+  });
+  vi.mocked(publishPreview).mockResolvedValue();
+  const pending = {
+    ...review,
+    findings: [{ ...review.findings[0], disposition: "pending" as const }],
+  };
+  const { rerender } = render(<ReviewFindings review={pending} refresh={() => {}} />);
+  expect(screen.queryByRole("button", { name: "Publish this finding as a GitHub comment" })).toBeNull();
+
+  rerender(<ReviewFindings review={review} refresh={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publish this finding as a GitHub comment" }));
+  expect(await screen.findByText(/Exact payload SHA-256: finding-digest/)).toBeTruthy();
+  const confirmPublish = screen.getByRole("button", { name: "Confirm and publish this finding" }) as HTMLButtonElement;
+  expect(confirmPublish.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this exact COMMENT preview/ }));
+  expect(confirmPublish.disabled).toBe(false);
+  fireEvent.click(confirmPublish);
+  await waitFor(() => expect(publishPreview).toHaveBeenCalledOnce());
+  expect(vi.mocked(publishPreview).mock.calls[0][2]).toEqual(["one"]);
+});
+
+it("replaces the per-finding publish button with live publication status", () => {
+  const failedReview = {
+    ...review,
+    publication_attempts: [{
+      id: "attempt",
+      status: "failed",
+      payload_sha256: "d".repeat(64),
+      resolution: null,
+      resolution_available: false,
+      github_review_id: null,
+      github_url: null,
+      error: "github_rejected_permission",
+      finding_ids: ["one"],
+    }],
+  };
+  render(<ReviewFindings review={failedReview} refresh={() => {}} />);
+  expect(screen.getByText("Publication failed")).toBeTruthy();
+  expect(screen.getByText(/GitHub denied the review/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry publication" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Publish this finding as a GitHub comment" })).toBeNull();
+
+  const publishedReview = {
+    ...failedReview,
+    publication_attempts: [{
+      ...failedReview.publication_attempts[0],
+      status: "published",
+      github_review_id: "123",
+      github_url: "https://github.com/a/b/pull/1#pullrequestreview-123",
+    }],
+  };
+  render(<ReviewFindings review={publishedReview} refresh={() => {}} />);
+  expect(screen.getAllByText("Published to GitHub").length).toBeGreaterThan(0);
+});

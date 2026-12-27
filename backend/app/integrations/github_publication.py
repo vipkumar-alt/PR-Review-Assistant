@@ -104,7 +104,17 @@ async def submit_comment_once(
                 timeout=timeout_seconds,
             ) as response:
                 if response.status_code in {400, 401, 403, 404, 405, 410, 422, 429}:
-                    return SubmissionResult("rejected", reason="github_rejected")
+                    reasons = {
+                        400: "github_rejected_bad_request",
+                        401: "github_rejected_authentication",
+                        403: "github_rejected_permission",
+                        404: "github_rejected_not_found",
+                        405: "github_rejected_method",
+                        410: "github_rejected_gone",
+                        422: "github_rejected_validation",
+                        429: "github_rejected_rate_limited",
+                    }
+                    return SubmissionResult("rejected", reason=reasons[response.status_code])
                 if response.status_code != 200 and response.status_code != 201:
                     return SubmissionResult("unknown", reason="delivery_unknown")
                 if response.headers.get("content-encoding", "identity").lower() != "identity":

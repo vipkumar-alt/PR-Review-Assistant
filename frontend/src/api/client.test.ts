@@ -4,7 +4,7 @@ import { getHistory, subscribeReview } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("requests ten reviews for each history page", async () => {
+it("requests five reviews for each history page", async () => {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ items: [], next_offset: null }),
@@ -15,7 +15,7 @@ it("requests ten reviews for each history page", async () => {
   await getHistory(10, signal);
 
   expect(fetchMock).toHaveBeenCalledWith(
-    expect.stringContaining("/api/reviews?limit=10&offset=10"),
+    expect.stringContaining("/api/reviews?limit=5&offset=10"),
     { signal },
   );
 });

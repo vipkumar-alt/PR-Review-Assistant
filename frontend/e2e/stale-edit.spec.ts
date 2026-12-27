@@ -26,7 +26,7 @@ test("a conflicting edit remains visible without replacing the saved draft", asy
   await page.getByRole("button", { name: "Load review" }).click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Unsaved change");
-  await page.getByRole("button", { name: "Save edit" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("alert")).toContainText("The draft changed");
   await expect(page.getByText("Original finding").first()).toBeVisible();
 });

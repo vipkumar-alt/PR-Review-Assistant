@@ -16,7 +16,10 @@ from app.services.budget_dispatch import BudgetedDispatch
 from app.services.job_failure import TerminalJobFailure
 from app.services.job_leases import JobLease, JobLeaseService
 from app.services.read_only_tools import ReadOnlyTools
-from app.services.review_feedback import FeedbackReview, generate_validated_review
+from app.services.review_feedback import (
+    FeedbackReview,
+    generate_multi_agent_validated_review,
+)
 
 
 class ReviewGraphState(TypedDict, total=False):
@@ -53,7 +56,9 @@ def build_review_graph(
     tools = ReadOnlyTools(settings, http_client, leases, lease, dispatch)
 
     async def generate() -> FeedbackReview:
-        result = await generate_validated_review(provider, tools, dispatch, leases, lease)
+        result = await generate_multi_agent_validated_review(
+            provider, tools, dispatch, leases, lease
+        )
         if not result.output.findings:
             if result.stop_reason == "provider_error":
                 raise TerminalJobFailure("model_error", provider_kind=result.provider_kind)

@@ -91,7 +91,13 @@ async def submit_frozen_publication(
         await mark_publication_unknown(leases, lease, intent_id)
         return "unknown"
     await _record_result(
-        leases, lease, intent_id, result.status, result.review_id, result.review_url
+        leases,
+        lease,
+        intent_id,
+        result.status,
+        result.review_id,
+        result.review_url,
+        result.reason,
     )
     return result.status
 
@@ -103,6 +109,7 @@ async def _record_result(
     status: str,
     review_id: int | None,
     review_url: str | None,
+    reason: str | None,
 ) -> None:
     async with leases.fenced_transaction(lease) as session:
         review = await session.get(Review, lease.review_id)
@@ -135,7 +142,7 @@ async def _record_result(
             )
         elif status == "rejected":
             attempt.status = "failed"
-            attempt.error = "github_rejected"
+            attempt.error = reason or "github_rejected"
             review.publication_status = "failed"
             event, stage, data = "publication_failed", "failed", {"reason": "github_rejected"}
         else:

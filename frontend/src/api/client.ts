@@ -23,13 +23,14 @@ export interface ReviewSummary {
 }
 
 export interface PublicationAttempt { id: string; status: string; payload_sha256: string; resolution: string | null;
-  resolution_available: boolean; github_review_id: string | null; github_url: string | null }
+  resolution_available: boolean; github_review_id: string | null; github_url: string | null; error?: string | null;
+  finding_ids?: string[] }
 
 export interface FileCoverage { path: string; side: string; skip_reason: string | null; scope_status: string | null }
 export interface SourceLimitation { path: string; side: string; status: string; repository_id: string; revision: string; failure_kind: string | null }
 export interface HistoryItem { id: string; pr_url: string; status: string; created_at: string }
 export interface ReviewHistory { items: HistoryItem[]; next_offset: number | null }
-export const REVIEW_HISTORY_PAGE_SIZE = 10;
+export const REVIEW_HISTORY_PAGE_SIZE = 5;
 export interface Location { repository_id: number; revision: string; path: string; side: string; start_line: number; end_line: number }
 export type FindingSeverity = "high" | "medium" | "low";
 export type FindingDisposition = "pending" | "accepted" | "dismissed" | "edited";
@@ -103,7 +104,11 @@ function publicationAttempt(value: unknown): value is PublicationAttempt {
     typeof value.payload_sha256 === "string" && typeof value.resolution_available === "boolean" &&
     (value.resolution === null || typeof value.resolution === "string") &&
     (value.github_review_id === null || typeof value.github_review_id === "string") &&
-    (value.github_url === null || typeof value.github_url === "string");
+    (value.github_url === null || typeof value.github_url === "string") &&
+    (value.error === undefined || value.error === null || typeof value.error === "string") &&
+    (value.finding_ids === undefined || (
+      Array.isArray(value.finding_ids) && value.finding_ids.every((item) => typeof item === "string")
+    ));
 }
 
 export async function submitReview(prUrl: string, signal: AbortSignal): Promise<string> {

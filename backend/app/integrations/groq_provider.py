@@ -45,7 +45,7 @@ _CANDIDATE_FINDING_SCHEMA: dict[str, Any] = {
     "properties": {
         "category": {
             "type": "string",
-            "enum": ["correctness", "security", "maintainability"],
+            "enum": ["correctness", "security", "maintainability", "performance"],
         },
         "severity": {"type": "string", "enum": ["high", "medium", "low"]},
         "title": {"type": "string", "minLength": 1, "maxLength": 300},

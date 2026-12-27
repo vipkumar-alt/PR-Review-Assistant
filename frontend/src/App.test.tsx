@@ -6,7 +6,7 @@ import { getHistory, getReview, submitReview, subscribeReview, type ReviewSummar
 
 vi.mock("./api/client", () => ({ getReview: vi.fn(), subscribeReview: vi.fn(() => () => {}),
   getWorkerAvailability: vi.fn(async () => "unavailable"),
-  REVIEW_HISTORY_PAGE_SIZE: 10,
+  REVIEW_HISTORY_PAGE_SIZE: 5,
   getHistory: vi.fn(async () => ({ items: [], next_offset: null })), submitReview: vi.fn() }));
 const mockedGetReview = vi.mocked(getReview);
 const mockedSubscribe = vi.mocked(subscribeReview);
@@ -57,6 +57,29 @@ describe("review lookup", () => {
     expect(screen.getByText("rate.py (new): GitHub rate limit reached")).toBeTruthy();
     expect(screen.getByText("link.py (new): Source excluded by safety rules")).toBeTruthy();
     expect(screen.getByText("Supported findings: 0")).toBeTruthy();
+  });
+
+  it("shows multi-agent execution status and failures", async () => {
+    mockedGetReview.mockResolvedValue({
+      ...base,
+      coverage: {
+        initial_context: { partial: false, skipped_sides: 0 },
+        validation_feedback: { partial: true, stop_reason: "complete" },
+        multi_agent: {
+          orchestrator: { selected: ["general", "security"], reasons: {} },
+          agents: [
+            { role: "general", status: "completed", duration_ms: 125, findings: 2, error_kind: null },
+            { role: "security", status: "failed", duration_ms: 30, findings: 0, error_kind: "timeout" },
+          ],
+          critic: { status: "completed", findings: 1 },
+        },
+      },
+    });
+    render(<App />);
+    load();
+    expect(await screen.findByText("Agent execution")).toBeTruthy();
+    expect(screen.getByText(/general: completed · 125 ms · 2 findings/)).toBeTruthy();
+    expect(screen.getByText(/security: failed · 30 ms · 0 findings/)).toBeTruthy();
   });
 
   it("distinguishes a failed model from a clean result", async () => {
@@ -141,29 +164,29 @@ describe("review lookup", () => {
     expect(await screen.findByText("awaiting approval")).toBeTruthy();
   });
 
-  it("shows ten review records per page and navigates between pages", async () => {
-    const firstPage = Array.from({ length: 10 }, (_, index) => ({
+  it("shows five review records per page and navigates between pages", async () => {
+    const firstPage = Array.from({ length: 5 }, (_, index) => ({
       id: `${index}-${id}`,
       pr_url: `https://github.com/a/b/pull/${index + 1}`,
       status: "queued",
       created_at: "2026-01-01T00:00:00Z",
     }));
     const getHistoryMock = vi.mocked(getHistory);
-    getHistoryMock.mockResolvedValueOnce({ items: firstPage, next_offset: 10 })
+    getHistoryMock.mockResolvedValueOnce({ items: firstPage, next_offset: 5 })
       .mockResolvedValueOnce({ items: [firstPage[0]], next_offset: null })
-      .mockResolvedValueOnce({ items: firstPage, next_offset: 10 });
+      .mockResolvedValueOnce({ items: firstPage, next_offset: 5 });
     render(<App />);
 
-    expect(await screen.findAllByRole("button", { name: /^https:\/\/github\.com\/a\/b\/pull\// })).toHaveLength(10);
-    expect(screen.getByText("Showing 10 reviews on this page · Page 1")).toBeTruthy();
+    expect(await screen.findAllByRole("button", { name: /^https:\/\/github\.com\/a\/b\/pull\// })).toHaveLength(5);
+    expect(screen.getByText("Showing 5 reviews on this page · Page 1")).toBeTruthy();
     expect(getHistoryMock).toHaveBeenCalledWith(0, expect.any(AbortSignal));
 
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(await screen.findByText("Showing 1 review on this page · Page 2")).toBeTruthy();
-    expect(getHistoryMock).toHaveBeenNthCalledWith(2, 10, expect.any(AbortSignal));
+    expect(getHistoryMock).toHaveBeenNthCalledWith(2, 5, expect.any(AbortSignal));
 
     fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
-    expect(await screen.findByText("Showing 10 reviews on this page · Page 1")).toBeTruthy();
+    expect(await screen.findByText("Showing 5 reviews on this page · Page 1")).toBeTruthy();
     expect(getHistoryMock).toHaveBeenNthCalledWith(3, 0, expect.any(AbortSignal));
   });
 });

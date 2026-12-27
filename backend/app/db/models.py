@@ -208,7 +208,6 @@ class Finding(Base):
 class Decision(Base):
     __tablename__ = "decisions"
     __table_args__ = (
-        UniqueConstraint("review_id", "draft_revision", name="uq_decision_draft"),
         UniqueConstraint("review_id", "idempotency_key", name="uq_decision_key"),
         CheckConstraint("action IN ('save','publish')", name="ck_decision_action"),
     )

@@ -68,7 +68,9 @@ async def save_local_decision(
             raise DecisionConflictError("draft revision changed")
         existing_final = await session.scalar(
             select(Decision.id).where(
-                Decision.review_id == review_id, Decision.draft_revision == draft_revision
+                Decision.review_id == review_id,
+                Decision.draft_revision == draft_revision,
+                Decision.action == "save",
             )
         )
         if existing_final is not None:

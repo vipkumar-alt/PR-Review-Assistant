@@ -42,7 +42,7 @@ Private repositories, multi-user authentication, webhooks, MCP, code execution, 
 | Verification | pytest, Ruff, mypy; Vitest, Testing Library, Playwright | Backend, frontend, and end-to-end checks |
 | Local infrastructure | Native local PostgreSQL | Development and test databases only |
 
-Choose and lock compatible package versions during scaffolding; these choices do not imply that the newest releases have been tested together. A vector database, Redis, Celery, and multiple agents are not required for the MVP.
+Choose and lock compatible package versions during scaffolding; these choices do not imply that the newest releases have been tested together. A vector database, Redis, and Celery are not required for the MVP. The review graph uses the existing General agent plus selected Security, Code Quality, and Performance specialists behind an Orchestrator, Aggregator, and Critic.
 
 ## Documentation
 

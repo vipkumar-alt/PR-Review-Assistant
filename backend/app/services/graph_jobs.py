@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.events import append_event
 from app.db.models import Decision, Job, Review
 from app.graph.fenced_checkpointer import FencedPostgresSaver, fenced_checkpointer
+from app.observability.langsmith import LANGSMITH_ROOT_RUN_NAME
 from app.services.cancellation import check_cancellation
 from app.services.job_leases import JobLease, JobLeaseService
 from app.services.reconciliation import CheckpointObservation, reconcile_checkpoint
@@ -58,7 +59,10 @@ class GraphJobHandler:
             raise GraphRecoveryError("unsupported graph job kind")
         await check_cancellation(self._leases, lease)
         decision_id = await self._decision_for_job(lease) if lease.kind == "resume" else None
-        config: RunnableConfig = {"configurable": {"thread_id": str(lease.review_id)}}
+        config: RunnableConfig = {
+            "run_name": LANGSMITH_ROOT_RUN_NAME,
+            "configurable": {"thread_id": str(lease.review_id)},
+        }
         async with fenced_checkpointer(self._checkpoint_url, lease) as checkpointer:
             graph = self._build_graph(checkpointer)
             before = await graph.aget_state(config)

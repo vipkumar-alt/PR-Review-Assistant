@@ -4,13 +4,16 @@ Status: MVP implementation is complete except the separately authorized live pub
 
 ## Task audit
 
-- Audit date: 2026-12-15
-- Completed tasks: 56
+- Audit date: 2026-12-23
+- Completed MVP implementation tasks: 56
+- Completed multi-agent implementation tasks: 8
+- Completed documentation audit tasks: 3
 - Open MVP tasks: 1
+- Open multi-agent implementation tasks: 1
 - Deferred extensions (X01-X08): 8 open and excluded from MVP scope
 - Live publication authorization: not granted
 
-The 56 completed checkboxes correspond to implemented and verified unit, integration, browser,
+The 56 completed implementation checkboxes correspond to implemented and verified unit, integration, browser,
 or demo work. The dedicated `pr_reviewer_test` PostgreSQL database is initialized and all 270
 backend tests pass. The only open MVP item is H07, which requires separate authorization for a
 live GitHub write to a designated test PR.
@@ -24,6 +27,9 @@ Use `[ ]` for open and `[x]` for done. For active/blocked work, retain the open 
 - [x] D03 Draft architecture: components, graph, persistence, APIs, retrieval, and publication handling.
 - [x] D04 Draft AGENTS: conventions, constraints, commands, and verification expectations.
 - [x] D05 Draft this backlog with implementation work left open.
+- [x] D06 Update ARCHITECTURE.md for the implemented single-agent workflow and the distinct planned multi-agent architecture.
+- [x] D07 Update PRD.md to distinguish implemented review behavior from planned specialist, aggregation, critic, and publication-verification requirements.
+- [x] D08 Update TASKS.md to preserve MVP status and add explicit open multi-agent implementation tasks.
 
 These checkmarks mean the draft documents exist, not that implementation or product validation has happened.
 
@@ -113,6 +119,21 @@ Dependency: Phases 1–6, except the live test requires separate authorization.
 - [x] V05 Measure configured resource limits. Automated budget suites plus live Qwen/GPT-OSS observations and a compacted tool-schema measurement are recorded in `docs/RESOURCE_MEASUREMENTS.md`.
 - [x] V06 Execute all required checks and update setup documentation to actual behavior. Backend and frontend verification, isolated PostgreSQL integration, and Playwright checks are recorded in `docs/VERIFICATION.md`; live-provider limitations remain explicit.
 - [x] V07 Prepare a small reproducible demo. `npm --prefix frontend run demo:fixture` records a WebM of the fixture-backed submit, edit, dismiss, preview and save flow. Verified with model, GitHub and database environment variables unset; unexpected browser requests are blocked. The recording demonstrates simulated UI behavior rather than a live review.
+
+## Phase 8 — Multi-agent review
+
+Dependency: Phase 7. These tasks are not part of the 56 verified MVP tasks and must remain open until implementation and tests prove the acceptance criteria.
+
+- [x] MA01 Implement the typed Orchestrator. Acceptance: it dispatches bounded specialist work items from a pinned snapshot, enforces shared budgets/cancellation, isolates retries, and exposes partial-coverage state. Verified by unit coverage for parallel dispatch and isolated specialist failure.
+- [x] MA02 Preserve the existing General Code Review specialist. Acceptance: it retains correctness and business-logic responsibilities and has boundaries from Security, Code Quality, and Performance.
+- [x] MA03 Implement the security specialist. Acceptance: it emits concrete, evidence-backed security candidates and is blocked from write/network tools and repository execution.
+- [x] MA04 Implement the Code Quality specialist. Acceptance: it emits concrete maintainability/readability candidates and rejects cosmetic-only candidates.
+- [x] MA05 Implement the Performance specialist. Acceptance: it emits evidence-backed algorithm, query, API, memory, or bottleneck candidates.
+- [x] MA06 Implement parallel specialist dispatch. Acceptance: independent specialist calls execute within the existing budgets, preserve replay/lease fencing, and one specialist failure does not invalidate successful work without overstating coverage.
+- [x] MA07 Implement the Aggregator. Acceptance: it merges and deduplicates normalized candidates, preserves stable evidence/source references, and exposes unresolved conflicts rather than silently combining them.
+- [x] MA08 Implement the Critic. Acceptance: it rejects unsupported location/evidence/category/severity claims and cannot override deterministic grounding or add invented evidence.
+- [ ] MA09 Add complete multi-agent graph, persistence, recovery, and end-to-end tests. Acceptance: fake-provider PostgreSQL/browser suites cover parallel completion, partial failure, invalid output, retry limits, pause/resume, duplicate decisions, and guarded publication. Unit execution and UI status tests are present; dedicated test-database suites remain environment-blocked.
+- [x] MA10 Update architecture, PRD, and task status after verification. Acceptance: only verified specialist/orchestration/aggregation/critic behavior is marked implemented, and remaining limitations are explicit.
 
 ## Deferred extensions — not MVP commitments
 

@@ -46,7 +46,7 @@ class EvidenceReference(Contract):
 
 
 class CandidateFinding(Contract):
-    category: Literal["correctness", "security", "maintainability"]
+    category: Literal["correctness", "security", "maintainability", "performance"]
     severity: Literal["high", "medium", "low"]
     title: str = Field(min_length=1, max_length=300)
     explanation: str = Field(min_length=1, max_length=4000)
@@ -78,6 +78,27 @@ class ReviewOutput(Contract):
         if (self.outcome == "findings") != bool(self.findings):
             raise ValueError("outcome and findings do not agree")
         return self
+
+
+SpecialistRole = Literal["general", "security", "code_quality", "performance"]
+
+
+class AgentExecutionStatus(Contract):
+    role: SpecialistRole
+    status: Literal["selected", "running", "completed", "failed", "skipped"]
+    duration_ms: int = Field(default=0, ge=0)
+    findings: int = Field(default=0, ge=0)
+    error_kind: str | None = Field(default=None, max_length=100)
+
+
+class SpecialistOutput(Contract):
+    role: SpecialistRole
+    findings: tuple[CandidateFinding, ...] = Field(default=(), max_length=100)
+
+
+class OrchestratorPlan(Contract):
+    selected: tuple[SpecialistRole, ...] = Field(min_length=1, max_length=4)
+    reasons: dict[str, str] = Field(default_factory=dict)
 
 
 class SnapshotIdentity(Contract):

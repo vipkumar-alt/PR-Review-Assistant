@@ -39,11 +39,46 @@ The tool assists human review. A clean result means no supported findings were i
 | F11 | History and resume | Reload completed and paused reviews; survive API/worker restarts without losing an approval decision |
 | F12 | Coverage reporting | Show reviewed/skipped files, context limitations, pinned revision, model identifier, and token usage or an explicit estimate |
 
+### 4.1 Multi-agent review requirements
+
+The implemented multi-agent review pass preserves the existing General Code Review specialist and lets the Orchestrator select Security, Code Quality, and Performance specialists from the captured PR context. Cross-database recovery/e2e verification remains tracked as MA09.
+
+| ID | Requirement | Expected behavior | Status |
+| --- | --- | --- | --- |
+| MA01 | Orchestrator | Divide a pinned snapshot into bounded specialist work items, track shared budgets and cancellation, and coordinate bounded retries. | Implemented |
+| MA02 | General Code Review specialist | Preserve general correctness/business-logic review: conditions, calculations, return values, edge cases, and regressions. | Implemented |
+| MA03 | Security specialist | Investigate concrete security risks in the captured scope and avoid generic or non-reproducible warnings. | Implemented |
+| MA04 | Code Quality specialist | Identify duplication, complexity, naming, and bad practices with a concrete maintainability consequence. | Implemented |
+| MA05 | Performance specialist | Identify inefficient algorithms, redundant queries/API calls, memory inefficiency, and bottlenecks. | Implemented |
+| MA06 | Parallel execution | Run specialists concurrently where provider and resource budgets permit, isolating individual failures and retaining successful findings. | Implemented |
+| MA07 | Aggregator | Normalize, merge, and deduplicate overlapping candidates while preserving stable source/evidence references. | Implemented |
+| MA08 | Critic verification | Recheck category, severity, location, evidence, and failure logic; reject or mark uncertain unsupported candidates. | Implemented |
+| MA09 | Shared state | Share snapshot identity, bounded context references, counters, and finding references; never place secrets or full source dumps in graph state. | Implemented |
+| MA10 | Failure handling | Surface partial coverage, specialist/provider failure, exhausted budgets, cancellation, and replay/recovery consistently without fabricating findings. | Partial end-to-end verification |
+
+Parallel specialists must not publish or change findings directly. The Orchestrator or Aggregator may aggregate only candidates that have passed the deterministic grounding checks; the Critic cannot upgrade a claim's evidence or fabricate source locations.
+
+Finding aggregation and deduplication requirements:
+
+- Duplicates are identified from a stable normalized location and finding fingerprint.
+- Aggregation retains one finding with the strongest verified evidence and does not invent information missing from specialist output.
+- Conflicting candidates are not silently merged; the Critic or deterministic validator records them as separate claims or rejects unsupported/conflicting details.
+- Aggregated findings remain subject to the existing stable IDs, evidence retrieval, diff-location checks, human disposition, and edit revalidation.
+- Partial specialist failure is visible in coverage and must not be presented as full coverage.
+
+When a multi-agent review reaches publication:
+
+- Human approval freezes the exact draft revision and snapshot before publication.
+- The publication service rechecks the PR head/base/merge-base, selected findings, payload hash, cancellation state, and GitHub configuration.
+- A COMMENT-only review is the only permitted publication; no specialist or agent may approve, request changes, or call a write endpoint.
+- Accepted, rejected, stale, timed-out, unknown, reconciled, and operator-attested outcomes must remain distinguishable.
+- Ambiguous delivery requires bounded reconciliation before any later write and must not be silently retried.
+
 ## 5. Finding contract
 
 Every finding contains:
 
-- Stable ID; category: correctness, security, or maintainability.
+- Stable ID; category: correctness, security, maintainability, or performance.
 - Severity: high, medium, or low; severity describes impact rather than model certainty.
 - Short title, explanation, concrete failure scenario, and suggested remediation text.
 - Repository path, line range, and diff side at the captured revision.
@@ -136,7 +171,6 @@ Initial quality goals, to measure rather than claim:
 - Issue diagnosis followed by automatic code changes or draft PR generation.
 - Running reviewed code, installing repository dependencies, or executing tests/static analyzers from the repository.
 - Private repositories, GitHub Enterprise hosts, organizations, user accounts, billing, or public hosting.
-- Automatic webhook-triggered reviews, scheduled reviews, multi-agent review teams.
 - Automatic merging, approving PRs, requesting changes, or posting without explicit confirmation.
 - Full security audits, whole-repository analysis, comprehensive call graphs, or guaranteed bug detection.
 - Vector databases, semantic code indexing, MCP servers/clients, and long-term personalization.

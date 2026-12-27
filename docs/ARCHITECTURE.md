@@ -5,7 +5,7 @@
 - One Python backend and one dedicated worker; React is a separate development frontend.
 - PostgreSQL holds application records, durable jobs, events, and LangGraph checkpoints. No additional broker in the MVP.
 - GitHub API supplies PR metadata and source snapshots. No repository code executes or needs to be cloned.
-- One bounded LangGraph agent workflow retrieves context on demand. No multi-agent orchestration or vector database initially.
+- The implemented review workflow is a bounded LangGraph workflow that retrieves context on demand, dispatches the existing General specialist plus selected Security, Code Quality, and Performance specialists in parallel, aggregates and critiques candidates, then independently validates and de-duplicates them. No vector database is used.
 - A single local operator uses server-configured credentials. External deployment is outside this design's authentication boundary.
 - Application status comes from application tables; graph continuation comes from the checkpointer. A checkpointer does not schedule work, and an SSE connection does not own execution.
 
@@ -150,6 +150,64 @@ Compile using a PostgreSQL-backed checkpointer. Use a persistent checkpointer in
 The human node uses `interrupt()` and resumes through `Command(resume=...)`. On resume, the node begins again, so pre-interrupt logic must be replay-safe. Persist decision records outside that node and validate the decision reference, draft revision, and review identity after resume. No GitHub writes occur before or inside pre-interrupt logic. [Interrupt semantics](https://docs.langchain.com/oss/python/langgraph/interrupts).
 
 Do not rely on a recursion limit alone: explicit counters enforce the three context rounds, 100 tool calls, eight model calls, and other PRD budgets. Retry only transient reads/model failures, with bounded backoff and cancellation checks. Count retries and provider usage; classify invalid credentials and unsupported configuration as nonretryable.
+
+### 5.1 Implemented versus multi-agent architecture
+
+The implemented workflow captures a snapshot, gathers bounded context, dispatches four specialist model passes in parallel, aggregates their candidates, performs a deterministic Critic pass, and applies existing location/evidence validation and deduplication before pausing for human approval. The specialists cannot publish, execute code, or invoke write tools.
+
+The registered production graph uses the specialist, Aggregator, and Critic stages while preserving the existing acquisition and approval boundaries:
+
+```mermaid
+flowchart TD
+    Start["Captured snapshot and context"] --> Orchestrator["Orchestrator"]
+    Orchestrator --> Parallel["Parallel specialist dispatch"]
+    Parallel --> General["General Code Review agent"]
+    Parallel --> Security["Security agent"]
+    Parallel --> Quality["Code Quality agent"]
+    Parallel --> Performance["Performance agent"]
+    General --> Aggregate["Aggregator"]
+    Security --> Aggregate
+    Quality --> Aggregate
+    Performance --> Aggregate
+    Aggregate --> Validate["Grounding and location validation"]
+    Validate --> Critic["Critic verification"]
+    Critic -->|"Approved candidates"| Draft["Persist draft"]
+    Critic -->|"Rejected or uncertain"| Feedback["Orchestrator feedback / retry"]
+    Feedback --> Parallel
+    Draft --> Human["Human interrupt"]
+    Human -->|"Save locally"| Done["Complete"]
+    Human -->|"Publish confirmed"| Publication["Guarded COMMENT publication"]
+    Publication --> Verify["Publication reconciliation"]
+    Verify --> Done
+```
+
+**Responsibilities in the planned architecture**
+
+| Component | Responsibility |
+| --- | --- |
+| Orchestrator | Implemented. Creates bounded specialist work items from the same pinned snapshot, dispatches them concurrently, shares configured budgets/cancellation, isolates provider/budget failures, and routes bounded feedback. |
+| General Code Review specialist | Implemented and preserved. Correctness and business logic: logical bugs, conditions, calculations, return values, edge cases, and regressions. |
+| Security specialist | Implemented. Investigates authorization, credential handling, injection, unsafe parsing, and captured-scope security risks. |
+| Code Quality specialist | Implemented. Identifies duplication, unnecessary complexity, poor naming, bad practices, and concrete maintainability consequences. |
+| Performance specialist | Implemented. Identifies inefficient algorithms, redundant queries/API calls, memory use, and concrete bottlenecks. |
+| Aggregator | Implemented. Merges specialist outputs, normalizes findings, deduplicates stable location/fingerprint matches, and retains evidence/source locations. |
+| Critic | Implemented. It receives aggregated findings as bounded model input and verifies them within the existing evidence context. A deterministic verification pass rejects duplicates and invalid/blank claims, while the existing grounding validator independently checks evidence and diff locations. Critic failure is isolated and leaves successful deterministic grounding visible with partial coverage. |
+
+**State and context sharing**
+
+All agents must consume the same pinned snapshot identity and bounded context references. Specialist results should be transient Pydantic objects and should not place credentials, source blobs, or provider messages into the LangGraph checkpoint. The Orchestrator can accumulate only typed finding/evidence references and counters; the Aggregator should use deterministic stable IDs and the existing source-cache/evidence records. The Critic must re-run grounding checks against the snapshot and `retrieved_ranges`, not trust a specialist's prose or file coordinates.
+
+**Parallel execution and failure handling**
+
+Specialists execute concurrently within the existing active-time, tool, model-call, token, and context budgets. A specialist timeout or provider failure is isolated: partial coverage is recorded and successful specialist results remain eligible for validation when sufficient budget and evidence remain. Invalid specialist output is rejected and can consume a bounded retry round; aggregate/critic failures must not invent findings or publish. Cancellation and lease loss stop further dispatch. The workflow remains replay-safe through the existing leased graph and checkpoint mechanism.
+
+**Aggregation and verification**
+
+Aggregation should remove exact and near duplicates by normalized location plus finding fingerprint, prefer the strongest supported evidence, and avoid increasing severity or certainty merely because several agents reported a similar issue. The Critic is verification, not a publication authority: every final candidate still requires deterministic location/evidence validation, human selection, the frozen decision, and snapshot preflight.
+
+**Human approval and publication**
+
+The multi-agent path must pause after a validated draft and expose the current original/edit/disposition state to the same human decision API. Save-local is not publication. Publish remains a separate, guarded operation: revalidate the frozen selection, recheck the captured head/base/merge-base identity, create a stable intent, submit a COMMENT-only review, and reconcile accepted, rejected, unknown, stale, and timed-out outcomes. A specialist, Aggregator, or Critic response must never call a GitHub write endpoint.
 
 ## 6. Application data model
 

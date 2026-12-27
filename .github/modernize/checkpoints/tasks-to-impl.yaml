@@ -1,0 +1,65 @@
+metadata:
+  generated: "2026-12-23"
+  source_tasks: "/Users/vipkumar/Downloads/pr-review-assistant/docs/TASKS.md"
+  last_updated: "2026-12-23"
+summary:
+  total_tasks: 10
+  completed_tasks: 9
+  in_progress_tasks: 0
+  pending_tasks: 1
+  completion_percentage: 90.0
+tasks:
+  - task_id: "MA01"
+    description: "Implement the typed Orchestrator"
+    status: "completed"
+  - task_id: "MA02"
+    description: "Implement the correctness specialist"
+    status: "completed"
+  - task_id: "MA03"
+    description: "Implement the security specialist"
+    status: "completed"
+  - task_id: "MA04"
+    description: "Implement the maintainability specialist"
+    status: "completed"
+  - task_id: "MA05"
+    description: "Implement the test/review specialist"
+    status: "completed"
+  - task_id: "MA06"
+    description: "Implement parallel specialist dispatch"
+    status: "completed"
+  - task_id: "MA07"
+    description: "Implement the Aggregator"
+    status: "completed"
+  - task_id: "MA08"
+    description: "Implement the Critic"
+    status: "completed"
+  - task_id: "MA09"
+    description: "Add multi-agent graph, persistence, recovery, and end-to-end tests"
+    status: "pending"
+  - task_id: "MA10"
+    description: "Update architecture, PRD, and task status"
+    status: "completed"
+pending_tasks:
+  - task_id: "MA09"
+    description: "Add database/browser recovery and end-to-end verification"
+    blocked_by: ["Dedicated pr_reviewer_test database", "Live/fake integration environment"]
+traceability_chain:
+  - chain_id: "TRACE-MA"
+    requirement: "MA01-MA10"
+    tasks: ["MA01", "MA02", "MA03", "MA04", "MA05", "MA06", "MA07", "MA08", "MA10"]
+    files:
+      - "backend/app/services/multi_agent_review.py"
+      - "backend/app/services/review_feedback.py"
+      - "backend/app/services/review_generation.py"
+      - "backend/app/graph/review.py"
+      - "docs/ARCHITECTURE.md"
+      - "docs/PRD.md"
+      - "docs/TASKS.md"
+    status: "partial"
+validation:
+  passed: false
+  errors: []
+  warnings:
+    - "MA09 is not fully verified."
+  blocking_issues:
+    - "PostgreSQL integration suite requires a dedicated test database."

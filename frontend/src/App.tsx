@@ -22,6 +22,24 @@ function coverageMessage(review: ReviewSummary): string {
   return "Coverage is not available yet.";
 }
 
+function agentStatusItems(review: ReviewSummary): Record<string, unknown>[] {
+  const multiAgent = record(review.coverage?.multi_agent);
+  return Array.isArray(multiAgent?.agents)
+    ? multiAgent.agents.filter((item): item is Record<string, unknown> => record(item) !== null)
+    : [];
+}
+
+function reviewStageIndex(review: ReviewSummary): number {
+  if (review.status === "awaiting_approval") return 5;
+  if (review.status === "completed") return 6;
+  if (review.status === "failed" || review.status === "cancelled" || review.status === "stale") return 5;
+  if (record(review.coverage?.multi_agent)?.agents) return 4;
+  if (record(review.coverage?.validation_feedback)) return 3;
+  if (record(review.coverage?.initial_context)) return 2;
+  if (review.status === "running") return 1;
+  return 0;
+}
+
 const failureMessages: Record<string, string> = {
   model_error: "The model request failed before a supported finding was available.",
   budget_exhausted: "The review stopped because a configured budget was exhausted.",
@@ -52,6 +70,8 @@ const progressLabels: Record<string, string> = {
   scope_selected: "Changed files assessed", context_prepared: "Review context prepared",
   tool_read_file: "Read source context", tool_list_tree: "Listed snapshot paths",
   tool_find_related_paths: "Looked for related files", tool_search_cached_code: "Searched retrieved context",
+  agent_completed: "Review agent completed", agent_failed: "Review agent failed",
+  agent_aggregated: "Findings aggregated", agent_critic: "Critic verification completed",
   draft_prepared: "Review draft prepared", cancellation_requested: "Cancellation requested",
   publication_started: "Publication started", publication_unknown: "Publication status unknown",
   publication_published: "Publication confirmed", publication_failed: "Publication failed",
@@ -236,9 +256,9 @@ export function App(): React.JSX.Element {
   }
 
   return (
-    <main className="min-h-screen bg-slate-100 px-4 py-6 text-slate-900 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-6xl">
-        <header className="flex flex-col justify-between gap-5 rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-lg sm:flex-row sm:items-end sm:p-8">
+    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#eef2ff_0,_#f8fafc_38%,_#f1f5f9_100%)] px-4 py-6 text-slate-900 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-7xl">
+        <header className="flex flex-col justify-between gap-5 overflow-hidden rounded-3xl border border-slate-800/20 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-[0_20px_50px_-30px_rgba(15,23,42,0.8)] sm:flex-row sm:items-end sm:p-8">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-200">Local review workspace</p>
             <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">PR Code Review Assistant</h1>
@@ -253,8 +273,8 @@ export function App(): React.JSX.Element {
           </p>
         </header>
 
-        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Submit a review">
+        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)]">
+          <section className="rounded-2xl border border-slate-200/90 bg-white/95 p-5 shadow-[0_12px_35px_-24px_rgba(15,23,42,0.45)] backdrop-blur sm:p-6" aria-label="Submit a review">
             <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">New review</p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">Start with a pull request</h2>
             <p className="mt-2 text-sm leading-6 text-slate-600">
@@ -273,7 +293,7 @@ export function App(): React.JSX.Element {
             </form>
           </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-label="Review history">
+          <section className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-[0_12px_35px_-24px_rgba(15,23,42,0.45)] backdrop-blur sm:p-5" aria-label="Review history">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">Your workspace</p>
@@ -344,6 +364,31 @@ export function App(): React.JSX.Element {
           connection === "disconnected" ? "Live updates disconnected; reconnecting. Displayed information may be out of date." :
           "Connecting live updates…"}</p>
         <p className="mt-2">Status: <strong>{review.status.replaceAll("_", " ")}</strong></p>
+        {["queued", "running", "awaiting_approval"].includes(review.status) && <div className="mt-4 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-slate-50 p-4" aria-live="polite">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-700">Review progress</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {review.status === "awaiting_approval" ? "Findings ready for human review" :
+                  review.status === "queued" ? "Preparing review worker" : "Analyzing repository context"}
+              </p>
+            </div>
+            {review.status !== "awaiting_approval" && <span className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-700" aria-label="Review in progress" />}
+          </div>
+          <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Review stages">
+            {["Snapshot", "Scope", "Context", "Agents", "Critic", "Approval"].map((stage, index) => {
+              const stageIndex = reviewStageIndex(review);
+              const state = index < stageIndex ? "complete" : index === stageIndex ? "current" : "pending";
+              return <li key={stage} className={`rounded-xl border px-2 py-2 text-center text-xs font-semibold ${
+                state === "complete" ? "border-emerald-200 bg-emerald-50 text-emerald-800" :
+                state === "current" ? "border-indigo-300 bg-indigo-100 text-indigo-900" :
+                "border-slate-200 bg-white text-slate-400"
+              }`}>
+                <span className="mr-1" aria-hidden="true">{state === "complete" ? "✓" : state === "current" ? "●" : "○"}</span>{stage}
+              </li>;
+            })}
+          </ol>
+        </div>}
         {progress.length > 0 && <div className="mt-3"><h3 className="font-semibold">Recent progress</h3>
           <ol className="list-disc pl-5">{progress.map((event) => <li key={event.id}>{event.label}</li>)}</ol></div>}
         <PublicationStatus key={`${review.id}:${review.snapshot.head_sha}:${review.publication_status}:${JSON.stringify(review.publication_attempts)}`}
@@ -373,6 +418,18 @@ export function App(): React.JSX.Element {
           <p className="mt-2">Some proposed findings could not be verified within the review limits.</p>}
         {record(review.coverage?.generation_recovery)?.restarted === true &&
           <p className="mt-2">The review was restarted during generation.</p>}
+        {agentStatusItems(review).length > 0 && <div className="mt-4">
+          <h4 className="font-semibold">Agent execution</h4>
+          <ul className="mt-1 list-disc pl-5">
+            {agentStatusItems(review).map((agent) => {
+              const role = typeof agent.role === "string" ? agent.role.replaceAll("_", " ") : "Agent";
+              const status = typeof agent.status === "string" ? agent.status : "unknown";
+              const duration = typeof agent.duration_ms === "number" ? ` · ${agent.duration_ms} ms` : "";
+              const findings = typeof agent.findings === "number" ? ` · ${agent.findings} findings` : "";
+              return <li key={role}>{role}: {status}{duration}{findings}</li>;
+            })}
+          </ul>
+        </div>}
         {review.files.length > 0 && <div className="mt-4">
           <h4 className="font-semibold">Captured file sides</h4>
           <ul className="mt-1 list-disc pl-5">

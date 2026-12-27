@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import (
     Decision,
@@ -270,6 +270,54 @@ class PublicationSnapshot(BaseModel):
     resolution_available: bool
     github_review_id: str | None
     github_url: str | None
+    error: str | None
+    finding_ids: list[str]
+
+
+async def publication_attempt_snapshots(
+    *,
+    session: AsyncSession,
+    attempts: list[PublicationAttempt],
+    review: Review,
+    active_jobs: bool,
+    jobs: list[Job],
+) -> list[PublicationSnapshot]:
+    snapshots: list[PublicationSnapshot] = []
+    for attempt in attempts:
+        decision = await session.get(Decision, attempt.decision_id)
+        selected_ids: list[str] = []
+        if decision is not None:
+            content = decision.frozen_content
+            ids = content.get("selected_ids")
+            if isinstance(ids, list) and all(isinstance(item, str) for item in ids):
+                selected_ids = ids
+        snapshots.append(
+            PublicationSnapshot(
+                id=attempt.id,
+                status=attempt.status,
+                payload_sha256=attempt.payload_hash,
+                resolution=(
+                    attempt.error if attempt.error == "operator_attested_not_published" else None
+                ),
+                resolution_available=(
+                    attempt.status == "unknown"
+                    and review.publication_status == "unknown"
+                    and not review.deletion_requested
+                    and not active_jobs
+                    and any(
+                        job.kind == "reconcile"
+                        and job.action_key == f"reconcile:{attempt.id}"
+                        and job.status == "completed"
+                        for job in jobs
+                    )
+                ),
+                github_review_id=attempt.github_review_id,
+                github_url=attempt.github_url,
+                error=attempt.error,
+                finding_ids=selected_ids,
+            )
+        )
+    return snapshots
 
 
 class FileCoverage(BaseModel):
@@ -357,6 +405,7 @@ async def get_review(review_id: UUID, request: Request) -> ReviewSnapshot:
                 .where(
                     Decision.review_id == review_id,
                     Decision.draft_revision == review.draft_revision,
+                    Decision.action == "save",
                 )
                 .limit(1)
             )
@@ -461,29 +510,13 @@ async def get_review(review_id: UUID, request: Request) -> ReviewSnapshot:
                 )
                 for f in findings
             ],
-            publication_attempts=[
-                PublicationSnapshot(
-                    id=p.id,
-                    status=p.status,
-                    payload_sha256=p.payload_hash,
-                    resolution=p.error if p.error == "operator_attested_not_published" else None,
-                    resolution_available=(
-                        p.status == "unknown"
-                        and review.publication_status == "unknown"
-                        and not review.deletion_requested
-                        and not active_jobs
-                        and any(
-                            job.kind == "reconcile"
-                            and job.action_key == f"reconcile:{p.id}"
-                            and job.status == "completed"
-                            for job in jobs
-                        )
-                    ),
-                    github_review_id=p.github_review_id,
-                    github_url=p.github_url,
-                )
-                for p in attempts
-            ],
+            publication_attempts=await publication_attempt_snapshots(
+                session=session,
+                attempts=attempts,
+                review=review,
+                active_jobs=active_jobs,
+                jobs=jobs,
+            ),
         )
 
 

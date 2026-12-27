@@ -6,6 +6,8 @@ import os
 
 from app.config import Settings
 
+LANGSMITH_ROOT_RUN_NAME = "PR Review Assistant"
+
 
 def configure_langsmith(settings: Settings) -> bool:
     """Configure process-wide LangSmith tracing and return whether it is enabled."""
